@@ -1,4 +1,4 @@
-import { NOME_MAX, QTD_MAX, qtdInicial, validarQtd } from './dominio.js';
+import { CAIXA, NOME_MAX, QTD_MAX, qtdInicial, validarQtd } from './dominio.js';
 
 const UNIDADES = {
   __proto__: null,
@@ -66,14 +66,17 @@ function lerNumeros(palavras, inicio) {
   return lidos;
 }
 
-// Quantidade falada: número, "meia dúzia", "duas dúzias", "2 caixas de 50". Caixa sem tamanho fica sem valor.
+// Quantidade falada: número, "meia dúzia", "duas dúzias", "2 caixas de 50". Caixa sem tamanho espera o item: ver valorDe.
 function lerQuantidades(palavras, inicio) {
   if (palavras[inicio] === 'meia' && palavras[inicio + 1] === 'duzia') return [{ valor: 6, fim: inicio + 2 }];
-  return lerNumeros(palavras, inicio).flatMap((n) => {
+  let numeros = lerNumeros(palavras, inicio);
+  if (palavras[inicio] === 'caixa') numeros = [{ valor: 1, fim: inicio }];
+  if (palavras[inicio] === 'meia' && palavras[inicio + 1] === 'caixa') numeros = [{ valor: 0.5, fim: inicio + 1 }];
+  return numeros.flatMap((n) => {
     if (/^duzias?$/.test(palavras[n.fim] ?? '')) return [{ valor: n.valor * 12, fim: n.fim + 1 }];
     if (!/^caixas?$/.test(palavras[n.fim] ?? '')) return [n];
     const cada = palavras[n.fim + 1] === 'de' ? lerNumeros(palavras, n.fim + 2) : [];
-    return [...cada.map((c) => ({ valor: n.valor * c.valor, fim: c.fim })), { valor: null, fim: n.fim + 1 }];
+    return [...cada.map((c) => ({ valor: n.valor * c.valor, fim: c.fim })), { valor: null, caixas: n.valor, fim: n.fim + 1 }];
   });
 }
 
@@ -85,7 +88,9 @@ function pularMeio(palavras, inicio) {
   return i;
 }
 
-const inicial = (nome) => qtdInicial(nome === 'Alvo' ? 'alvo' : 'municao');
+const tipoDe = (nome) => ({ Alvo: 'alvo', '12 GA': 'cartucho' })[nome] ?? 'municao';
+const inicial = (nome) => qtdInicial(tipoDe(nome));
+const valorDe = (n, nome) => (n.caixas && tipoDe(nome) === 'municao' ? n.caixas * CAIXA : n.valor);
 
 // Quanto cada leitura se afasta de uma frase bem dita. Vence a mais barata; perto do empate, a pessoa confere.
 const CUSTO = { semQtd: 6, numeroPerdido: 10, numeroNoNome: 5, calibrePerdido: 10, palavraPerdida: 3, calibreDeQtd: 4, calibreComUnidade: 8, qtdDoProximo: 1, alvoNoSingular: 2 };
@@ -112,7 +117,7 @@ function lerItens(frase, inicio) {
         const singular = c.nome === 'Alvo' && palavras[pos] === 'alvo' && n.valor !== 1 ? CUSTO.alvoNoSingular : 0;
         // "20 de 45 alvos" pode ser 20 de .45 ou 20 de .40 e 5 alvos.
         const partido = palavras[pos] === '45' && /^alvos?$/.test(palavras[fim] ?? '');
-        juntar(c.nome, n.valor, fim, comUnidade(c, fim) + singular, partido || n.valor === 380);
+        juntar(c.nome, valorDe(n, c.nome), fim, comUnidade(c, fim) + singular, partido || n.valor === 380);
       }
     }
   }
@@ -130,7 +135,7 @@ function lerItens(frase, inicio) {
       const doProximo = !pausa[n.fim] && lerCalibres(palavras, seguinte).some((x) => !x.soNumero || soCalibre[seguinte]);
       let custo = comUnidade(c, fimDoCalibre) + (ligado ? CUSTO.calibreDeQtd : 0);
       if (doProximo) custo += seguinte > n.fim ? CUSTO.calibreDeQtd : CUSTO.qtdDoProximo;
-      juntar(c.nome, n.valor, n.fim, custo, ligado);
+      juntar(c.nome, valorDe(n, c.nome), n.fim, custo, ligado);
     }
   }
   return lidos;
@@ -174,10 +179,10 @@ function somar(leitura) {
   const itens = new Map();
   for (const { nome, qtd, semQtd } of leitura.itens) {
     const atual = itens.get(nome);
-    const total = (atual?.qtd ?? 0) + qtd;
+    const total = (atual?.qtd ?? 0) + (qtd ?? 0);
     // Item repetido com palavra perdida no meio pode ser correção ("aliás"), e não soma.
     const conferir = semQtd || leitura.perdeuNumero || total > QTD_MAX || Boolean(atual && (atual.semQtd || leitura.sobra.length));
-    itens.set(nome, { nome, qtd: Math.min(total, QTD_MAX), semQtd: conferir });
+    itens.set(nome, { nome, qtd: Math.min(total, QTD_MAX) || null, semQtd: conferir });
   }
   return itens;
 }

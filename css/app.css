@@ -53,11 +53,12 @@ textarea{min-height:92px;resize:vertical}
 .corpo-itens:empty{display:none}
 .item b{font-size:18px;font-weight:600}
 .item input{text-align:center;padding:6px;font-weight:600;font-size:18px}
-.mais{grid-column:2/5;display:flex;gap:6px}
+.mais{grid-column:1/-1;display:flex;gap:6px}
 .mais button{flex:1;padding:4px}
 .nota{background:var(--suave);border-radius:10px;padding:10px 12px;display:grid;gap:6px;overflow-wrap:anywhere}
 .nota.alerta{background:var(--aviso)}
 .botoes{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.tudo{border-top:1px solid var(--linha);padding-top:8px}
 .lancado{display:flex;align-items:center;gap:8px;justify-content:space-between;border-top:1px solid var(--linha);padding:4px 0;min-height:52px;flex-wrap:wrap}
 .vazio{margin:auto;text-align:center;color:var(--fraco);padding:30px 14px}
 

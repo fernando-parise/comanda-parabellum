@@ -1,7 +1,10 @@
-import { abertasComNome, acharAberta, horaDe, QTD_MAX, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
+import { abertasComNome, acharAberta, CAIXA, horaDe, QTD_MAX, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { lerFrase } from './fala.js';
 import { criarVoz } from './voz.js';
+
+// Quanto cada botão soma. A caixa troca a quantidade sugerida, em vez de somar nela.
+const ATALHOS = { municao: [5, 10, CAIXA], cartucho: [1, 5, 10] };
 
 const contarItens = (envios) => envios.reduce((n, e) => n + e.lancamentos.length, 0);
 // Espera antes de aceitar a confirmação, para um clique duplo não confirmar o que ninguém leu.
@@ -157,6 +160,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
       el('b', {}, 'Já lançado'),
       semSinal() && el('p', { class: 'fraco' }, 'Sem sinal, só dá para apagar item que ainda não foi enviado.'),
       ...aberta.lancamentos.map(linhaLancada),
+      apagarTudo(aberta),
     ]);
     partes.erro.textContent = ed.erro;
     partes.enviar.textContent = ed.itens.size ? `Enviar ${plural(ed.itens.size, 'item', 'itens')}` : 'Enviar';
@@ -183,16 +187,18 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     desenharEdicao();
   }
 
+  const podeApagar = (l) => ehRecepcao || l.autorUid === usuario.uid;
+  const presoSemSinal = (l) => Boolean(l.recebidoEm) && semSinal();
+
   function linhaLancada(l) {
-    const podeCancelar = ehRecepcao || l.autorUid === usuario.uid;
-    const semAcao = Boolean(l.recebidoEm) && semSinal();
+    const semAcao = presoSemSinal(l);
     const acoes = st.confirmando === l.id
       ? [botao('Não', () => confirmar(null)), botao('Apagar mesmo', () => cancelar(l), { class: 'apagar mesmo', disabled: cedo() || semAcao })]
       : botao('Apagar', () => confirmar(l.id), { class: 'apagar', disabled: semAcao });
     return el('div', { class: 'lancado', 'data-id': l.id },
       el('span', {}, `${l.itemNome} ${l.qtd} `,
         el('span', { class: 'fraco' }, `${l.autorNome} ${quando(horaDe(l))} · ${l.recebidoEm ? 'enviado' : 'aguardando envio'}`)),
-      podeCancelar && el('span', { class: 'botoes' }, acoes));
+      podeApagar(l) && el('span', { class: 'botoes' }, acoes));
   }
 
   function cancelar(l) {
@@ -207,7 +213,47 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     desenharEdicao();
   }
 
-  const itemNovo = (item, qtd = qtdInicial(item.tipo)) => ({ lancamentoId: banco.novoId(), nome: item.nome, tipo: item.tipo, qtd });
+  function apagarTudo(aberta) {
+    const meus = aberta.lancamentos.filter(podeApagar);
+    if (!meus.length) return null;
+    const inteira = meus.length === aberta.lancamentos.length;
+    const semAcao = meus.some(presoSemSinal);
+    const quantos = plural(meus.length, 'item', 'itens');
+    if (st.confirmando !== 'comanda') {
+      const texto = inteira ? 'Apagar comanda' : `Apagar ${meus.length === 1 ? 'meu' : 'meus'} ${quantos}`;
+      return el('div', { class: 'botoes tudo' }, botao(texto, () => confirmar('comanda'), { class: 'apagar', disabled: semAcao }));
+    }
+    return el('div', { class: 'nota' },
+      el('p', {}, `Apagar ${quantos} de ${aberta.cliente}?`),
+      el('div', { class: 'botoes' },
+        botao('Não', () => confirmar(null)),
+        botao('Apagar tudo', () => cancelarTodos(aberta), { class: 'apagar mesmo', disabled: cedo() || semAcao })));
+  }
+
+  function cancelarTodos({ comandaId, cliente }) {
+    const { ed } = st;
+    // O botão pode ser de um desenho anterior: vale a lista de agora.
+    const lancamentos = st.abertas.find((a) => a.comandaId === comandaId)?.lancamentos ?? [];
+    const meus = lancamentos.filter(podeApagar);
+    const inteira = meus.length === lancamentos.length;
+    Promise.allSettled(meus.map((l) => banco.cancelar(l.id, { enviado: Boolean(l.recebidoEm) }))).then((r) => {
+      const falha = r.find((x) => x.status === 'rejected');
+      if (!falha) return;
+      const erro = `Nem tudo foi apagado. ${falha.reason.message}`;
+      if (st.ed === ed) ed.erro = erro;
+      else st.aviso = `${cliente}: ${erro}`;
+      desenhar();
+    });
+    st.confirmando = null;
+    if (inteira && !ed.itens.size) {
+      mostrarLista();
+      history.back();
+    } else desenharEdicao();
+  }
+
+  const itemNovo = (item, qtd = qtdInicial(item.tipo), sugerida = true) => ({
+    lancamentoId: banco.novoId(), nome: item.nome, tipo: item.tipo, qtd, sugerida,
+  });
 
   function alternarItem(id) {
     const { ed } = st;
@@ -221,17 +267,21 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     const { ed } = st;
     ed.partes.itens.replaceChildren(...[...ed.itens.values()].map((item) => {
       const campo = el('input', {
-        inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': `Quantidade de ${item.nome}`, value: item.qtd,
-        aoDigitar: () => { item.qtd = /^\d+$/.test(campo.value.trim()) ? Number(campo.value) : NaN; },
+        inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': `Quantidade de ${item.nome}`, value: item.qtd ?? '',
+        aoDigitar: () => { item.sugerida = false; item.qtd = /^\d+$/.test(campo.value.trim()) ? Number(campo.value) : NaN; },
       });
       const somar = (n) => () => {
-        item.qtd = Math.min(QTD_MAX, Math.max(1, (item.qtd || 0) + n));
+        const base = n === CAIXA && item.sugerida ? 0 : item.qtd || 0;
+        item.qtd = Math.min(QTD_MAX, Math.max(1, base + n));
+        item.sugerida = false;
         campo.value = item.qtd;
       };
       return el('div', { class: 'item' },
         el('b', {}, item.nome),
         botao('−', somar(-1), { 'aria-label': `Menos ${item.nome}` }), campo, botao('+', somar(1), { 'aria-label': `Mais ${item.nome}` }),
-        item.tipo === 'municao' && el('div', { class: 'mais' }, botao('+10', somar(10)), botao('+50', somar(50))));
+        ATALHOS[item.tipo] && el('div', { class: 'mais' }, ATALHOS[item.tipo].map((n) => botao(
+          n === CAIXA ? `Caixa ${n}` : `+${n}`, somar(n), { 'aria-label': `${item.nome}: mais ${n}` },
+        ))));
     }));
   }
 
@@ -241,6 +291,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     if (ed.nova && !v.ok) return v.erro;
     if (!ed.itens.size) return 'Escolha pelo menos um item.';
     const errado = [...ed.itens.values()].find((i) => !validarQtd(i.qtd));
+    if (errado && errado.qtd === null) return `Informe a quantidade de ${errado.nome}.`;
     return errado ? `A quantidade de ${errado.nome} deve ser de 1 a ${QTD_MAX}.` : null;
   }
 
@@ -332,7 +383,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     const foraDaLista = [];
     for (const i of lido.itens) {
       const item = st.itens.find((x) => x.ativo && x.nome === i.nome);
-      if (item) ed.itens.set(item.id, itemNovo(item, i.qtd));
+      if (item) ed.itens.set(item.id, itemNovo(item, i.qtd, i.semQtd && i.qtd === qtdInicial(item.tipo)));
       else foraDaLista.push(i.nome);
     }
     if (ed.nova) ed.cliente = lido.nome;

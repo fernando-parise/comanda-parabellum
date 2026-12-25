@@ -19,7 +19,14 @@ export function validarCliente(texto) {
 
 export const validarQtd = (n) => Number.isInteger(n) && n >= 1 && n <= QTD_MAX;
 
-export const qtdInicial = (tipo) => (tipo === 'alvo' ? 1 : 10);
+// Tiros numa caixa fechada de munição.
+export const CAIXA = 50;
+
+// Cartucho (12) varia demais para sugerir: começa vazio.
+export function qtdInicial(tipo) {
+  if (tipo === 'cartucho') return null;
+  return tipo === 'alvo' ? 1 : 10;
+}
 
 export function somarItens(lancamentos, itens) {
   const catalogo = new Map(itens.map((i) => [i.id, i]));

@@ -44,7 +44,7 @@ export const ITENS = {
   },
   "c12ga": {
     "nome": "12 GA",
-    "tipo": "municao",
+    "tipo": "cartucho",
     "ordem": 8,
     "ativo": true
   },
