@@ -72,7 +72,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     trocar(barra,
       el('h2', {}, 'Comandas'),
       aoVoltar
-        ? botao('Voltar à recepção', () => history.back(), { class: 'texto' })
+        ? botao('Voltar ao caixa', () => history.back(), { class: 'texto' })
         : [el('span', {}, usuario.nome), botao('Sair', () => (st.fila.length ? confirmar('sair') : aoSair()), { class: 'texto' })]);
     trocar(corpo,
       st.confirmando === 'sair' && st.fila.length > 0 && avisoDeSaida(st.fila, () => confirmar(null), aoSair),
@@ -82,6 +82,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
       st.abertas.map((a) => botao([
         el('b', {}, a.cliente), el('span', { class: 'fraco' }, resumo(somarItens(a.lancamentos, st.itens))),
         a.repetida && el('span', { class: 'fraco' }, 'Há outra comanda com este nome.'),
+        el('span', { class: 'fraco dica' }, 'Toque para somar ou apagar'),
       ], () => abrirComanda(a.comandaId), { class: 'linha', 'data-id': a.comandaId })),
       listaVazia());
     trocar(pe,
@@ -154,7 +155,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     trocar(partes.teclas, st.itens.filter((i) => i.ativo).map((i) => botao(i.nome, () => alternarItem(i.id), { 'aria-pressed': ed.itens.has(i.id) })));
     trocar(partes.lancados, aberta && [
       el('b', {}, 'Já lançado'),
-      semSinal() && el('p', { class: 'fraco' }, 'Sem sinal, só dá para cancelar item que ainda não foi enviado.'),
+      semSinal() && el('p', { class: 'fraco' }, 'Sem sinal, só dá para apagar item que ainda não foi enviado.'),
       ...aberta.lancamentos.map(linhaLancada),
     ]);
     partes.erro.textContent = ed.erro;
@@ -186,8 +187,8 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     const podeCancelar = ehRecepcao || l.autorUid === usuario.uid;
     const semAcao = Boolean(l.recebidoEm) && semSinal();
     const acoes = st.confirmando === l.id
-      ? [botao('Não', () => confirmar(null)), botao('Cancelar mesmo', () => cancelar(l), { disabled: cedo() || semAcao })]
-      : botao('Cancelar', () => confirmar(l.id), { class: 'texto', disabled: semAcao });
+      ? [botao('Não', () => confirmar(null)), botao('Apagar mesmo', () => cancelar(l), { class: 'apagar mesmo', disabled: cedo() || semAcao })]
+      : botao('Apagar', () => confirmar(l.id), { class: 'apagar', disabled: semAcao });
     return el('div', { class: 'lancado', 'data-id': l.id },
       el('span', {}, `${l.itemNome} ${l.qtd} `,
         el('span', { class: 'fraco' }, `${l.autorNome} ${quando(horaDe(l))} · ${l.recebidoEm ? 'enviado' : 'aguardando envio'}`)),
@@ -198,7 +199,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     st.confirmando = null;
     const { ed } = st;
     banco.cancelar(l.id, { enviado: Boolean(l.recebidoEm) }).catch((e) => {
-      const erro = `${l.itemNome} ${l.qtd} não foi cancelado. ${e.message}`;
+      const erro = `${l.itemNome} ${l.qtd} não foi apagado. ${e.message}`;
       if (st.ed === ed) ed.erro = erro;
       else st.aviso = `${ed.cliente}: ${erro}`;
       desenhar();

@@ -11,7 +11,7 @@ export function montarEntrada(raiz, { acesso, aoEntrar }) {
     el('h1', {}, 'Comanda do clube'),
     el('p', { class: 'fraco' }, 'Versão de teste. Este aparelho fica conectado até alguém tocar em Sair.'),
     el('label', {}, 'Seu nome', nome),
-    el('fieldset', {}, el('legend', {}, 'Este aparelho é de quem?'), opcao('instrutor', 'Instrutor'), opcao('recepcao', 'Recepção')),
+    el('fieldset', {}, el('legend', {}, 'Este aparelho é de quem?'), opcao('instrutor', 'Instrutor'), opcao('recepcao', 'Caixa')),
     el('label', {}, 'Chave', chave),
     aviso,
     entrar);

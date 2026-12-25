@@ -50,7 +50,7 @@ export function criarAcesso({ storage, repo, buscar }) {
       const v = validarCliente(nome);
       const uid = apelido(v.valor);
       if (!v.ok || !uid) throw new Error('Informe o seu nome.');
-      if (!PAPEIS.includes(papel)) throw new Error('Escolha Instrutor ou Recepção.');
+      if (!PAPEIS.includes(papel)) throw new Error('Escolha Instrutor ou Caixa.');
       if (/^gh[a-z]_/.test(chave)) throw new Error('Esta chave abre todos os seus repositórios. Crie uma "fine-grained", só para o das comandas.');
       if (!CHAVE_VALIDA.test(chave)) throw new Error('Isto não parece uma chave. Ela começa com github_pat_.');
 

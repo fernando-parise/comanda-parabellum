@@ -6,7 +6,7 @@
   color-scheme:dark;
   --fundo:#0a100c; --tela:#111a15; --texto:#eef4ef; --fraco:#a9b8ae; --linha:#2d3b33; --suave:#1b2820;
   --verde:#005c2a; --amarelo:#ffdf00; --azul-escuro:#001a52; --cartao:#0d2154; --borda:#2b4387; --fraco-azul:#b9c6e6;
-  --escolhido:#3cc777; --no-escolhido:#04200f; --aviso:#3f3a08;
+  --escolhido:#3cc777; --no-escolhido:#04200f; --aviso:#3f3a08; --perigo:#c62828; --perigo-claro:#ff9c93;
 }
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
@@ -32,6 +32,8 @@ button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-vi
 .acao{background:var(--amarelo);border-color:var(--amarelo);color:var(--azul-escuro)}
 .texto{border-color:transparent;background:none;color:var(--amarelo);padding:8px 6px}
 .barra .texto{color:#fff}
+.apagar{background:none;border-color:var(--perigo-claro);color:var(--perigo-claro)}
+.apagar.mesmo{background:var(--perigo);border-color:var(--perigo);color:#fff}
 .barra [aria-pressed=true]{background:var(--amarelo);border-color:var(--amarelo);color:var(--azul-escuro)}
 .fraco{font-size:14px;color:var(--fraco)}
 
@@ -40,6 +42,7 @@ input,textarea{font:16px/1.4 Barlow,system-ui,sans-serif;width:100%;min-height:4
 textarea{min-height:92px;resize:vertical}
 
 .linha{display:block;width:100%;text-align:left;padding:12px;font-weight:400}
+.linha .dica{display:block;margin-top:4px}
 .linha b{font-size:18px;font-weight:600;display:block;overflow-wrap:anywhere}
 .linha .fraco,.comanda .fraco,.comanda summary{color:var(--fraco-azul)}
 .teclas{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}

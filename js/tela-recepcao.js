@@ -13,7 +13,7 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     abertas: [], cobradas: [], itens: [], doCache: true, carregou: false, fila: saida.listar(),
     aba: 'abertas', aviso: '', saindo: false, dia: inicioDoDia(agora()),
     prontoEm: 0, confirmando: null, cancelando: null, desfazendo: null, corrigindo: null,
-    recados: new Map(), detalhes: new Set(), vistos: new Map(),
+    recados: new Map(), recolhidos: new Set(), vistos: new Map(),
   };
   let encerrada = false;
   const semConexao = () => st.doCache || !navigator.onLine;
@@ -73,7 +73,7 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     const c = st.confirmando;
     if (!c || c.gravando) return;
     if (!abertas.has(c.comandaId)) {
-      st.aviso = `A comanda de ${c.cliente} foi cobrada ou cancelada em outro aparelho.`;
+      st.aviso = `A comanda de ${c.cliente} foi cobrada ou apagada em outro aparelho.`;
       st.confirmando = null;
       return;
     }
@@ -124,14 +124,14 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     return el('li', { class: 'lancado', 'data-id': l.id },
       el('span', {}, `${l.itemNome} ${l.qtd} `, el('span', { class: 'fraco' }, `${l.autorNome} ${quando(horaDe(l), agora())}${outroDia ? `, lançado em ${quando(l.criadoEm, l.recebidoEm)}` : ''}`)),
       el('span', { class: 'botoes' }, st.cancelando === l.id
-        ? [botao('Não', () => agir(() => { st.cancelando = null; })), botao('Cancelar mesmo', () => cancelar(l), { disabled: cedo() || semConexao() })]
-        : botao('Cancelar', () => pedirConfirmacao(() => { st.cancelando = l.id; }), { class: 'texto', disabled: semConexao() })));
+        ? [botao('Não', () => agir(() => { st.cancelando = null; })), botao('Apagar mesmo', () => cancelar(l), { class: 'apagar mesmo', disabled: cedo() || semConexao() })]
+        : botao('Apagar', () => pedirConfirmacao(() => { st.cancelando = l.id; }), { class: 'apagar', disabled: semConexao() })));
   }
 
   function detalhesDe(a) {
-    const d = el('details', { open: st.detalhes.has(a.comandaId) },
-      el('summary', {}, 'Ver lançamentos'), el('ul', {}, a.lancamentos.map(linhaDeLancamento)));
-    d.addEventListener('toggle', () => (d.open ? st.detalhes.add(a.comandaId) : st.detalhes.delete(a.comandaId)));
+    const d = el('details', { open: !st.recolhidos.has(a.comandaId) },
+      el('summary', {}, 'Lançamentos'), el('ul', {}, a.lancamentos.map(linhaDeLancamento)));
+    d.addEventListener('toggle', () => (d.open ? st.recolhidos.delete(a.comandaId) : st.recolhidos.add(a.comandaId)));
     return d;
   }
 
@@ -205,7 +205,7 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     const naTela = abertas ? st.abertas : hoje;
     const aba = (nome, texto) => botao(texto, () => agir(() => { st.aba = nome; }), { 'aria-pressed': st.aba === nome });
     trocar(barra,
-      el('h2', {}, 'Recepção'),
+      el('h2', {}, 'Caixa'),
       aba('abertas', `Abertas ${st.abertas.length}`), aba('cobradas', `Cobradas hoje ${hoje.length}`),
       botao('Lançar item', aoLancar),
       botao('Sair', () => (st.fila.length ? agir(() => { st.saindo = true; }) : aoSair()), { class: 'texto' }));

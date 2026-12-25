@@ -2,7 +2,7 @@
 import { montarAbertas, montarCobrancas, SEM_NOME, validarCliente, validarQtd } from './dominio.js';
 
 const MOTIVO_RECUSA = 'O envio não foi aceito. Tente de novo; se continuar, avise o responsável.';
-const JA_COBRADO = 'Este item já foi cobrado, e o cancelamento não valeu. Avise a recepção.';
+const JA_COBRADO = 'Este item já foi cobrado e não foi apagado. Avise o caixa.';
 const FALHAS_ATE_AVISAR = 2;
 // A recepção olha até 7 dias para trás. O que sai do arquivo continua no histórico do repositório.
 const GUARDAR_MS = 9 * 86400000;
