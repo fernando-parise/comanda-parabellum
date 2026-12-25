@@ -326,25 +326,31 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
 
   function abrirVoz() {
     sairDaLista();
-    const campo = el('textarea', { rows: 3, maxlength: 300 });
-    const voz = { ouvindo: false, erro: '', partes: { microfone: el('div', { class: 'corpo-itens' }) }, mic: null };
+    const campo = el('textarea', { rows: 4, maxlength: 600, aoDigitar: () => mudarVoz(voz, { erro: '' }) });
+    const partes = { campo, microfone: el('div', { class: 'corpo-itens' }), limpar: el('div', { class: 'corpo-itens' }) };
+    // "antes" guarda o que já foi dito: cada fala nova entra no fim.
+    const voz = { ouvindo: false, erro: '', antes: '', partes, mic: null };
+    partes.aprovar = botao('Aprovar texto', () => {
+      if (campo.value.trim()) preencherComanda(campo.value);
+      else mudarVoz(voz, { erro: 'Fale ou digite a frase.' });
+    }, { class: 'acao' });
+    const escrever = (t) => { campo.value = `${voz.antes} ${t}`.trim(); };
     voz.mic = criarVoz({
       Reconhecimento: window.SpeechRecognition ?? window.webkitSpeechRecognition,
-      aoParcial: (t) => { campo.value = t; },
-      aoFim: (t) => { mudarVoz(voz, { ouvindo: false }); if (st.voz === voz) preencherComanda(t); },
+      aoParcial: escrever,
+      // O texto fica na tela: a pessoa pode pausar, continuar e só então aprovar.
+      aoFim: (t) => { escrever(t); mudarVoz(voz, { ouvindo: false }); },
       aoErro: (erro) => mudarVoz(voz, { ouvindo: false, erro }),
     });
     st.voz = voz;
     raiz.replaceChildren(
       el('div', { class: 'barra' }, botao('Voltar', () => history.back(), { class: 'texto' }), el('h2', {}, 'Lançar por voz')),
       el('div', { class: 'corpo' },
-        voz.partes.microfone,
+        partes.microfone,
         el('label', {}, 'Frase', campo),
+        partes.limpar,
         el('p', { class: 'fraco' }, 'Exemplo: João Silva, cinquenta tiros de nove milímetros e dois alvos.')),
-      el('div', { class: 'pe' }, botao('Preencher comanda', () => {
-        if (campo.value.trim()) preencherComanda(campo.value);
-        else mudarVoz(voz, { erro: 'Fale ou digite a frase.' });
-      }, { class: 'acao' })));
+      el('div', { class: 'pe' }, partes.aprovar));
     desenharVoz();
   }
 
@@ -355,20 +361,32 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
 
   function desenharVoz() {
     const { voz } = st;
+    const { campo, microfone, limpar, aprovar } = voz.partes;
+    const temTexto = Boolean(campo.value.trim());
     const podeFalar = voz.mic.disponivel && navigator.onLine;
     let ajuda = 'Toque e diga nome, quantidade e calibre.';
-    if (voz.ouvindo) ajuda = 'Ouvindo. Diga nome, quantidade e calibre.';
+    if (temTexto) ajuda = 'Pausado. Continue falando, corrija o texto ou aprove.';
+    if (voz.ouvindo) ajuda = 'Ouvindo. Toque em Pausar para conversar ou conferir.';
     if (!voz.mic.disponivel) ajuda = 'O microfone não está disponível neste navegador. Digite a frase ou use o microfone do teclado.';
     else if (!navigator.onLine) ajuda = 'A voz precisa de internet. Digite a frase ou lance tocando.';
-    trocar(voz.partes.microfone,
-      podeFalar && botao(voz.ouvindo ? 'Parar' : 'Falar', () => {
+    let [nome, rotulo] = temTexto ? ['Continuar', 'Continuar a falar'] : ['Falar', 'Começar a falar'];
+    if (voz.ouvindo) [nome, rotulo] = ['Pausar', 'Pausar'];
+    // Ouvindo, o texto é da voz: corrigir ou aprovar no meio perderia o que ainda está chegando.
+    campo.readOnly = voz.ouvindo;
+    aprovar.disabled = voz.ouvindo;
+    trocar(limpar, temTexto && !voz.ouvindo && el('div', { class: 'botoes' }, botao('Limpar', () => {
+      campo.value = '';
+      mudarVoz(voz, { erro: '' });
+    })));
+    trocar(microfone,
+      podeFalar && botao(nome, () => {
         if (voz.ouvindo) {
           voz.mic.parar();
           return;
         }
-        mudarVoz(voz, { ouvindo: true, erro: '' });
+        mudarVoz(voz, { ouvindo: true, erro: '', antes: campo.value.trim() });
         voz.mic.iniciar();
-      }, { class: voz.ouvindo ? 'acao microfone ouvindo' : 'acao microfone', 'aria-label': voz.ouvindo ? 'Parar' : 'Começar a falar' }),
+      }, { class: voz.ouvindo ? 'acao microfone ouvindo' : 'acao microfone', 'aria-label': rotulo }),
       el('p', { class: 'fraco centro' }, ajuda),
       voz.erro && el('p', { class: 'nota alerta', role: 'alert' }, voz.erro));
   }

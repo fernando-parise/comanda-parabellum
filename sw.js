@@ -1,5 +1,5 @@
 // Abre o app sem sinal. VERSAO e ARQUIVOS são preenchidos na montagem.
-const VERSAO = "d129a31e1fb5";
+const VERSAO = "87e6335b929a";
 const ARQUIVOS = [
   "css/app.css",
   "fontes/barlow-400.woff2",
