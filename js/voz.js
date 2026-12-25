@@ -1,14 +1,34 @@
-const SEM_MICROFONE = 'O microfone não foi liberado.';
+const TECLADO = 'Se não der, toque no campo Frase e use o microfone do teclado.';
 const ERROS = {
-  'not-allowed': SEM_MICROFONE,
-  'service-not-allowed': SEM_MICROFONE,
-  'audio-capture': SEM_MICROFONE,
-  network: 'A voz precisa de internet. Digite a frase ou lance tocando.',
+  'service-not-allowed': `O serviço de voz do celular recusou. ${TECLADO}`,
+  'audio-capture': `O celular não conseguiu usar o microfone. Outro app pode estar usando. ${TECLADO}`,
+  network: `A voz precisa de internet. ${TECLADO}`,
   'no-speech': 'Não ouvi nada. Toque em Falar e tente de novo.',
 };
+const NEGADO = {
+  denied: 'O navegador bloqueou o microfone para este site. Libere nas configurações do site.',
+  granted: 'O site está liberado, mas o celular não deixou o navegador usar o microfone. Veja as permissões do navegador no Android.',
+};
 
-export function criarVoz({ Reconhecimento, aoParcial, aoFim, aoErro }) {
+const microfoneDoSite = () => navigator.permissions.query({ name: 'microphone' });
+
+export function criarVoz({ Reconhecimento, aoParcial, aoFim, aoErro, verPermissao = microfoneDoSite }) {
   let atual = null;
+
+  // O código vai junto: é por ele que se descobre, pelo print, o que travou no celular.
+  async function avisar(codigo) {
+    if (codigo !== 'not-allowed') {
+      aoErro(`${ERROS[codigo] ?? `A voz falhou. ${TECLADO}`} (${codigo})`);
+      return;
+    }
+    let estado = '?';
+    try {
+      estado = (await verPermissao()).state;
+    } catch {
+      // Navegador que não informa a permissão: fica o aviso geral.
+    }
+    aoErro(`${NEGADO[estado] ?? 'O microfone não foi liberado. Toque em Falar e em Permitir.'} ${TECLADO} (${codigo}, ${estado})`);
+  }
 
   return {
     disponivel: typeof Reconhecimento === 'function',
@@ -26,13 +46,14 @@ export function criarVoz({ Reconhecimento, aoParcial, aoFim, aoErro }) {
         aoParcial(texto);
       });
       mic.addEventListener('error', (e) => {
-        if (e.error === 'aborted') return;
         falhou = true;
-        aoErro(ERROS[e.error] ?? 'A voz falhou. Digite a frase ou lance tocando.');
+        avisar(e.error);
       });
       mic.addEventListener('end', () => {
         atual = null;
-        if (!falhou) aoFim(texto);
+        if (falhou) return;
+        if (texto) aoFim(texto);
+        else avisar('no-speech');
       });
       atual = mic;
       mic.start();

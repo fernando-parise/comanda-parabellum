@@ -331,7 +331,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     voz.mic = criarVoz({
       Reconhecimento: window.SpeechRecognition ?? window.webkitSpeechRecognition,
       aoParcial: (t) => { campo.value = t; },
-      aoFim: (t) => { mudarVoz(voz, { ouvindo: false }); if (t && st.voz === voz) preencherComanda(t); },
+      aoFim: (t) => { mudarVoz(voz, { ouvindo: false }); if (st.voz === voz) preencherComanda(t); },
       aoErro: (erro) => mudarVoz(voz, { ouvindo: false, erro }),
     });
     st.voz = voz;
