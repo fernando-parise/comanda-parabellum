@@ -111,3 +111,11 @@ details[open] summary::before{content:"\2212"}
 .entrada legend{font-weight:600;padding:0;margin-bottom:5px}
 .opcao{display:flex;align-items:center;gap:9px;min-height:44px}
 .opcao input{width:22px;height:22px;min-height:0;padding:0;accent-color:var(--amarelo)}
+
+.entrada .fraco{margin-top:5px}
+.chave{display:grid;gap:8px}
+.chave [role=status]:empty{display:none}
+#acesso .nota,#parados .nota{border-radius:0;padding:10px 14px}
+#parados{flex-shrink:0;max-height:45vh;overflow-y:auto}
+#parados ul{margin:0;padding-left:18px}
+#acesso .nota+.nota{border-top:1px solid var(--linha)}

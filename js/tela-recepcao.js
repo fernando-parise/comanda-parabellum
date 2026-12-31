@@ -15,11 +15,11 @@ const emFrase = (itens) => {
   return partes.length > 1 ? `${partes.slice(0, -1).join(', ')} e ${partes.at(-1)}` : partes[0];
 };
 
-export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new Date(), aoLancar, aoSair }) {
+export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora = () => new Date(), aoLancar, aoSair }) {
   const st = {
     abertas: [], cobradas: [], itens: [], doCache: true, carregou: false, fila: saida.listar(),
     aba: 'abertas', aviso: '', saindo: false, dia: inicioDoDia(agora()),
-    prontoEm: 0, confirmando: null, cobrado: null, cancelando: null, desfazendo: null, corrigindo: null,
+    prontoEm: 0, semAcesso: false, confirmando: null, cobrado: null, cancelando: null, desfazendo: null, corrigindo: null,
     recados: new Map(), recolhidos: new Set(), vistos: new Map(),
   };
   let encerrada = false;
@@ -75,6 +75,8 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
   // ---------- Abertas ----------
 
   function conferirCongelada() {
+    // Sem acesso, a lista some da tela: isso não quer dizer que cobraram ou apagaram.
+    if (st.semAcesso) return;
     const abertas = new Set(st.abertas.map((a) => a.comandaId));
     for (const id of st.recados.keys()) if (!abertas.has(id)) st.recados.delete(id);
     const c = st.confirmando;
@@ -268,19 +270,22 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
       el('h2', {}, 'Caixa'),
       aba('abertas', `Para cobrar ${st.abertas.length}`), aba('cobradas', `Cobradas hoje ${hoje.length}`),
       botao('Lançar item', aoLancar),
-      botao('Sair', () => (st.fila.length ? agir(() => { st.saindo = true; }) : aoSair()), { class: 'texto' }));
+      botao('Sair', () => (st.fila.length || rascunhos.listar().length ? agir(() => { st.saindo = true; }) : aoSair()), { class: 'texto' }));
 
     const recusados = st.fila.filter((e) => e.estado === 'recusado').length;
+    const comecadas = rascunhos.listar();
     trocar(avisos,
-      st.saindo && st.fila.length > 0 && avisoDeSaida(st.fila, () => agir(() => { st.saindo = false; }), aoSair),
+      st.saindo && st.fila.length + comecadas.length > 0 && avisoDeSaida(st.fila, comecadas, () => agir(() => { st.saindo = false; }), aoSair),
       (!navigator.onLine || (st.carregou && st.doCache)) && el('p', { class: 'nota alerta', role: 'status' }, 'Sem conexão. A tela pode estar desatualizada.'),
       st.aviso && el('p', { class: 'nota alerta', role: 'alert' }, st.aviso),
       abertas && avisoDeCobrado(),
+      comecadas.length > 0 && el('p', { class: 'nota alerta' }, `${plural(comecadas.length, 'comanda começada não foi enviada', 'comandas começadas não foram enviadas')}. Abra Lançar item para continuar.`),
       recusados > 0 && el('p', { class: 'nota alerta' }, `${plural(recusados, 'envio recusado', 'envios recusados')}. Abra Lançar item para resolver.`));
 
     desenharCartoes(naTela, abertas ? 'comandaId' : 'cobrancaId', abertas ? montarAberta : montarCobrada);
     vazio.hidden = naTela.length > 0;
-    if (!st.carregou) vazio.textContent = navigator.onLine ? 'Carregando comandas.' : 'As comandas aparecem quando a conexão voltar.';
+    if (st.semAcesso) vazio.textContent = 'As comandas voltam a aparecer quando o acesso voltar.';
+    else if (!st.carregou) vazio.textContent = navigator.onLine ? 'Carregando comandas.' : 'As comandas aparecem quando a conexão voltar.';
     else vazio.textContent = abertas ? 'Nada para cobrar.' : 'Nenhuma cobrança hoje.';
   }
 
@@ -292,7 +297,8 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
   }
 
   const aoFalhar = (e) => agir(() => {
-    if (e.code !== 'sem-acesso') st.aviso = 'Não foi possível atualizar as comandas. Recarregue a página.';
+    if (e.code === 'sem-acesso') st.semAcesso = true;
+    else st.aviso = 'Não foi possível atualizar as comandas. Recarregue a página.';
   });
   function observarDia() {
     const desde = new Date(st.dia);
@@ -305,7 +311,7 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     banco.observarItens((itens) => agir(() => { st.itens = itens; }), aoFalhar),
     banco.observarAbertas(({ abertas, doCache }) => agir(() => {
       anotarNovos(abertas, doCache);
-      Object.assign(st, { abertas, doCache });
+      Object.assign(st, { abertas, doCache, semAcesso: st.semAcesso && doCache });
     }), aoFalhar),
     saida.observar((fila) => agir(() => { st.fila = fila; })),
   ];

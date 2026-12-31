@@ -40,11 +40,13 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
   let travado = false;
 
   const agora = () => new Date().toISOString();
+  // Envio que outra pessoa deixou neste aparelho sobe com o nome de quem lançou.
+  const autorDe = ({ autor }) => (typeof autor?.uid === 'string' && typeof autor.nome === 'string' ? autor : usuario);
   const mudar = (mudanca) => arquivo.mudar((estado) => { mudanca(estado); podar(estado); });
   const buscarEnvio = (id) => saida.listar().find((e) => e.id === id);
   const lancamento = (envio, l, recebidoEm) => ({
     comandaId: envio.comandaId, itemId: l.itemId, itemNome: l.itemNome, qtd: l.qtd,
-    autorUid: usuario.uid, autorNome: usuario.nome, criadoEm: envio.criadoEm, recebidoEm, situacao: 'aberto',
+    autorUid: autorDe(envio).uid, autorNome: autorDe(envio).nome, criadoEm: envio.criadoEm, recebidoEm, situacao: 'aberto',
   });
   const cancelado = (l) => Object.assign(l, { situacao: 'cancelado', canceladoPor: usuario.uid, canceladoEm: agora() });
 
@@ -66,8 +68,13 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
 
   const avisarTelas = () => telas.forEach((t) => t.emitir());
   function avisarErro(e) {
+    // 401 pode ser celular perdido com a chave cancelada: os nomes saem da tela.
+    const recusada = e.status === 401;
+    if (recusada) falhas = Math.max(falhas, FALHAS_ATE_AVISAR);
     if (e.code !== 'falha') aoMudarAcesso(e);
+    // A tela precisa saber da recusa antes de ver a lista vazia.
     telas.forEach((t) => t.erro(e));
+    if (recusada) arquivo.esquecer();
   }
 
   function observar(emitir, erro) {
@@ -84,7 +91,7 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
       // Somou numa comanda que ainda não subiu: o rótulo traz o nome.
       const v = validarCliente(envio.cliente ?? envio.rotulo);
       if (!v.ok || !idValido(envio.comandaId)) throw recusado();
-      estado.comandas[envio.comandaId] = { cliente: v.valor, criadoPor: usuario.uid, criadoEm: envio.criadoEm };
+      estado.comandas[envio.comandaId] = { cliente: v.valor, criadoPor: autorDe(envio).uid, criadoEm: envio.criadoEm };
     }
     for (const l of envio.lancamentos) {
       let guardado = pegar(estado.lancamentos, l.id);
@@ -93,7 +100,7 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
         guardado = lancamento(envio, l, agora());
         estado.lancamentos[l.id] = guardado;
       }
-      if (l.cancelado && guardado.situacao === 'aberto' && guardado.autorUid === usuario.uid) cancelado(guardado);
+      if (l.cancelado && guardado.situacao === 'aberto' && guardado.autorUid === autorDe(envio).uid) cancelado(guardado);
     }
   }
 
@@ -183,7 +190,7 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
     }, erro),
 
     enviar(envio) {
-      if (!emCurso.has(envio.id)) saida.guardar(envio);
+      if (!emCurso.has(envio.id)) saida.guardar({ autor: { uid: usuario.uid, nome: usuario.nome }, ...envio });
       return tentarUmaVez(envio.id);
     },
     retomar,

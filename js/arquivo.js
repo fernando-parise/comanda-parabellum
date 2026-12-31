@@ -7,7 +7,7 @@ const LEITURAS_VELHAS = 3;
 
 const MENSAGENS = {
   'sem-conexao': 'Sem conexão. Tente de novo quando o sinal voltar.',
-  'sem-acesso': 'A chave não vale mais. Saia e entre com uma chave nova.',
+  'sem-acesso': 'A chave não vale mais. Troque por uma nova.',
   'sem-gravar': 'A chave não deixa gravar. Fale com o responsável.',
   ocupado: 'O servidor pediu para esperar um pouco. Tente de novo em instantes.',
   publico: 'O repositório das comandas está público. Deixe como privado antes de usar.',
@@ -187,6 +187,12 @@ export function criarArquivo({
     mudar: (mudanca) => enfileirar(mudanca, false),
     criar: (mudanca) => enfileirar(mudanca, true),
     conferirRepositorio,
+    // Chave cancelada: os nomes saem da memória. Se o acesso voltar, a próxima leitura traz de novo.
+    esquecer() {
+      if (!atual) return;
+      atual = null;
+      ouvintes.forEach((cb) => cb(null));
+    },
     observar(cb) {
       ouvintes.add(cb);
       return () => ouvintes.delete(cb);

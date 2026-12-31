@@ -1,6 +1,7 @@
 import { abertasComNome, abertasParecidas, acharAberta, CAIXA, horaDe, NOME_MAX, QTD_MAX, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { lerFrase } from './fala.js';
+import { donoDoRascunho, itensDoRascunho } from './rascunho.js';
 import { criarVoz } from './voz.js';
 
 // Quanto cada botão soma. A caixa troca a quantidade sugerida, em vez de somar nela.
@@ -17,19 +18,25 @@ function quantos(item) {
 
 const resumo = (itens) => itens.map((i) => `${i.nome} ${i.qtd}`).join(' · ');
 
-export function avisoDeSaida(fila, aoFicar, aoSair) {
+function perdaAoSair(rascunhos) {
+  if (rascunhos.length === 1) return `Os itens de ${donoDoRascunho(rascunhos[0])} não foram enviados. Se sair agora, eles serão apagados deste aparelho.`;
+  return `${rascunhos.length} comandas começadas não foram enviadas. Se sair agora, elas serão apagadas deste aparelho.`;
+}
+
+export function avisoDeSaida(fila, rascunhos, aoFicar, aoSair) {
   const n = contarItens(fila);
   return el('div', { class: 'nota alerta', role: 'alert' },
-    el('p', {}, n === 1
+    rascunhos.length > 0 && el('p', {}, perdaAoSair(rascunhos)),
+    n > 0 && el('p', {}, n === 1
       ? '1 item ainda não foi enviado. Se sair agora, ele só será enviado quando você entrar de novo neste aparelho.'
       : `${n} itens ainda não foram enviados. Se sair agora, eles só serão enviados quando você entrar de novo neste aparelho.`),
     el('div', { class: 'botoes' }, botao('Ficar', aoFicar, { class: 'acao' }), botao('Sair mesmo assim', aoSair)));
 }
 
-export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar = null }) {
+export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair, aoVoltar = null }) {
   const st = {
     abertas: [], itens: [], doCache: true, carregou: false, fila: saida.listar(),
-    aviso: '', confirmando: null, paraApagar: new Set(), ed: null, voz: null, travado: false, prontoEm: 0, lista: null, enviado: null,
+    aviso: '', confirmando: null, paraApagar: new Set(), ed: null, voz: null, travado: false, prontoEm: 0, lista: null, enviado: null, semAcesso: false,
   };
   let encerrada = false;
   const ehRecepcao = usuario.papel === 'recepcao';
@@ -40,7 +47,8 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
   function faixaDeEspera() {
     const presos = st.fila.filter((e) => e.estado === 'aguardando' && (semSinal() || Date.now() - new Date(e.criadoEm) > 3000));
     const n = contarItens(presos);
-    return n ? el('p', { class: 'nota alerta' }, `${plural(n, 'item', 'itens')} aguardando envio. Mantenha o app aberto até o sinal voltar.`) : null;
+    const dica = st.semAcesso ? '' : ' Mantenha o app aberto até o sinal voltar.';
+    return n ? el('p', { class: 'nota alerta' }, `${plural(n, 'item', 'itens')} aguardando envio.${dica}`) : null;
   }
 
   function cartaoRecusado(envio) {
@@ -53,6 +61,16 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
         confirmando
           ? [botao('Não descartar', () => confirmar(null)), botao('Descartar mesmo', () => { st.confirmando = null; banco.descartar(envio.id); }, { disabled: cedo() })]
           : [botao('Descartar', () => confirmar(envio.id)), botao('Tentar de novo', () => banco.reenviar(envio.id), { class: 'acao' })]));
+  }
+
+  function cartaoRascunho(r) {
+    return el('section', { class: 'nota alerta', 'aria-label': 'Comanda não enviada', 'data-id': r.id },
+      el('p', {}, `Os itens de ${donoDoRascunho(r)} não foram enviados.`),
+      el('p', {}, itensDoRascunho(r)),
+      el('div', { class: 'botoes' },
+        st.confirmando === r.id
+          ? [botao('Não descartar', () => confirmar(null)), botao('Descartar mesmo', () => { rascunhos.apagar(r.id); confirmar(null); }, { disabled: cedo() })]
+          : [botao('Descartar', () => confirmar(r.id)), botao('Continuar', () => continuarRascunho(r), { class: 'acao', disabled: st.travado })]));
   }
 
   const cedo = () => Date.now() < st.prontoEm;
@@ -80,6 +98,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     if (!st.carregou || st.doCache) {
       texto = navigator.onLine ? 'Carregando comandas.' : 'Sem sinal. As comandas aparecem quando ele voltar.';
       dica = null;
+      if (st.semAcesso) texto = 'As comandas voltam a aparecer quando o acesso voltar.';
     }
     return el('div', { class: 'vazio' }, el('p', {}, texto), dica && el('p', { class: 'fraco' }, dica));
   }
@@ -95,12 +114,14 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
       el('h2', {}, 'Comandas'),
       aoVoltar
         ? botao('Voltar ao caixa', () => history.back(), { class: 'texto' })
-        : [el('span', {}, usuario.nome), botao('Sair', () => (st.fila.length ? confirmar('sair') : aoSair()), { class: 'texto' })]);
+        : [el('span', {}, usuario.nome), botao('Sair', () => (st.fila.length || rascunhos.listar().length ? confirmar('sair') : aoSair()), { class: 'texto' })]);
+    const comecadas = rascunhos.listar();
     trocar(corpo,
-      st.confirmando === 'sair' && st.fila.length > 0 && avisoDeSaida(st.fila, () => confirmar(null), aoSair),
+      st.confirmando === 'sair' && st.fila.length + comecadas.length > 0 && avisoDeSaida(st.fila, comecadas, () => confirmar(null), aoSair),
       st.aviso && el('p', { class: 'nota', role: 'status' }, st.aviso),
       avisoDeEnvio(),
       faixaDeEspera(),
+      comecadas.map(cartaoRascunho),
       st.fila.filter((e) => e.estado === 'recusado').map(cartaoRecusado),
       st.abertas.length > 0 && el('h3', { class: 'secao' }, 'Abertas'),
       st.abertas.length > 0 && el('p', { class: 'fraco' }, 'Toque no nome para somar ou apagar.'),
@@ -126,14 +147,37 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     Object.assign(st, { lista: null, aviso: '', confirmando: null, voz: null, ed: null, enviado: null });
   }
 
+  function abrirEdicao(dados) {
+    sairDaLista();
+    st.ed = { outra: false, itens: new Map(), ativo: null, erro: '', ouvido: null, partes: null, guardado: null, ...dados };
+    montarEdicao();
+  }
+
   function abrirComanda(comandaId) {
     const aberta = st.abertas.find((a) => a.comandaId === comandaId);
-    sairDaLista();
-    st.ed = {
-      envioId: banco.novoId(), comandaId: comandaId ?? banco.novoId(), nova: !comandaId, cliente: aberta?.cliente ?? '',
-      itens: new Map(), ativo: null, outra: false, erro: '', ouvido: null, partes: null,
-    };
-    montarEdicao();
+    abrirEdicao({ envioId: banco.novoId(), comandaId: comandaId ?? banco.novoId(), nova: !comandaId, cliente: aberta?.cliente ?? '' });
+  }
+
+  // Os códigos voltam junto: se a comanda já tinha sido enviada, enviar de novo não duplica.
+  function continuarRascunho(r) {
+    const itens = new Map(r.itens);
+    const semQtd = r.itens.find(([, i]) => !validarQtd(i.qtd));
+    abrirEdicao({ envioId: r.id, comandaId: r.comandaId, nova: r.nova, cliente: r.cliente, outra: r.outra, itens, ativo: semQtd?.[0] ?? null });
+  }
+
+  // A cada mudança, para sobreviver ao Voltar e à página recarregada.
+  function guardarRascunho() {
+    const { ed } = st;
+    if (!ed.itens.size) {
+      if (ed.guardado) rascunhos.apagar(ed.envioId);
+      ed.guardado = null;
+      return;
+    }
+    const rascunho = { id: ed.envioId, comandaId: ed.comandaId, nova: ed.nova, cliente: ed.cliente, outra: ed.outra, itens: [...ed.itens] };
+    const texto = JSON.stringify(rascunho);
+    if (texto === ed.guardado) return;
+    rascunhos.guardar(rascunho);
+    ed.guardado = texto;
   }
 
   function montarEdicao() {
@@ -165,6 +209,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
   function desenharEdicao() {
     const { ed } = st;
     const { partes } = ed;
+    guardarRascunho();
     const aberta = st.abertas.find((a) => a.comandaId === ed.comandaId);
     partes.titulo.textContent = ed.nova ? 'Nova comanda' : aberta?.cliente ?? ed.cliente;
     partes.nome.hidden = !ed.nova;
@@ -393,6 +438,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
       desenharEdicao();
       return;
     }
+    rascunhos.apagar(ed.envioId);
     st.enviado = { id: ed.envioId, comandaId: ed.comandaId, texto: `${cliente}: ${resumo(emOrdem())}` };
     // O segundo toque de um toque duplo cai onde estava o Enviar: os botões do pé esperam um instante.
     st.travado = true;
@@ -404,14 +450,18 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
   // ---------- Lançar por voz ----------
 
   function abrirVoz() {
+    // "Falar de novo" troca a comanda que estava na tela, mas só quando o texto novo for aprovado.
+    const trocada = st.ed?.envioId ?? null;
     sairDaLista();
     const campo = el('textarea', { rows: 4, maxlength: 600, aoDigitar: () => mudarVoz(voz, { erro: '' }) });
     const partes = { campo, microfone: el('div', { class: 'corpo-itens' }), limpar: el('div', { class: 'corpo-itens' }) };
     // "antes" guarda o que já foi dito: cada fala nova entra no fim.
     const voz = { ouvindo: false, erro: '', antes: '', partes, mic: null };
     partes.aprovar = botao('Aprovar texto', () => {
-      if (campo.value.trim()) preencherComanda(campo.value);
-      else mudarVoz(voz, { erro: 'Fale ou digite a frase.' });
+      if (campo.value.trim()) {
+        if (trocada) rascunhos.apagar(trocada);
+        preencherComanda(campo.value);
+      } else mudarVoz(voz, { erro: 'Fale ou digite a frase.' });
     });
     const escrever = (t) => { campo.value = `${voz.antes} ${t}`.trim(); };
     voz.mic = criarVoz({
@@ -518,12 +568,12 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
   }
 
   const aoFalhar = (e) => {
-    if (e.code !== 'sem-acesso') st.aviso = 'Não foi possível atualizar as comandas. Feche e abra o app.';
+    if (e.code === 'sem-acesso') st.semAcesso = true;
+    else st.aviso = 'Não foi possível atualizar as comandas. Feche e abra o app.';
     desenhar();
   };
   const aoVoltarNoAparelho = () => {
     if (st.ed || st.voz) {
-      if (st.ed?.itens.size) st.aviso = `Os itens de ${st.ed.cliente.trim() || 'uma comanda sem nome'} não foram enviados.`;
       mostrarLista();
     } else if (aoVoltar && !history.state?.lancar) {
       aoVoltar();
@@ -532,7 +582,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
 
   const encerrar = [
     banco.observarItens((itens) => { st.itens = itens; desenhar(); }, aoFalhar),
-    banco.observarAbertas(({ abertas, doCache }) => { Object.assign(st, { abertas, doCache, carregou: true }); desenhar(); }, aoFalhar),
+    banco.observarAbertas(({ abertas, doCache }) => { Object.assign(st, { abertas, doCache, carregou: true, semAcesso: st.semAcesso && doCache }); desenhar(); }, aoFalhar),
     saida.observar((fila) => {
       st.fila = fila;
       // Recusado sai da fila ao descartar: sem isto, pareceria que chegou.
