@@ -6,13 +6,20 @@ const DESTAQUE_MS = 60000;
 const RITMO_MS = 15000;
 // Item preso num celular pode chegar dias depois da cobrança, e a recepção precisa saber que ela existiu.
 const DIAS_DE_COBRADAS = 7;
+// Tempo do aviso "Cobrança feita" com o Desfazer à mão; depois disso, ele continua em Cobradas hoje.
+const AVISO_MS = 120000;
 const MUDOU = 'A comanda mudou. Confira de novo.';
+
+const emFrase = (itens) => {
+  const partes = itens.map((i) => `${i.nome} ${i.qtd}`);
+  return partes.length > 1 ? `${partes.slice(0, -1).join(', ')} e ${partes.at(-1)}` : partes[0];
+};
 
 export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new Date(), aoLancar, aoSair }) {
   const st = {
     abertas: [], cobradas: [], itens: [], doCache: true, carregou: false, fila: saida.listar(),
     aba: 'abertas', aviso: '', saindo: false, dia: inicioDoDia(agora()),
-    prontoEm: 0, confirmando: null, cancelando: null, desfazendo: null, corrigindo: null,
+    prontoEm: 0, confirmando: null, cobrado: null, cancelando: null, desfazendo: null, corrigindo: null,
     recados: new Map(), recolhidos: new Set(), vistos: new Map(),
   };
   let encerrada = false;
@@ -83,14 +90,54 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     st.confirmando = null;
   }
 
+  // Sem o cartão na tela, o recado iria junto: aí o erro vai para o topo.
+  function avisarFalha(c, texto) {
+    if (st.abertas.some((a) => a.comandaId === c.comandaId)) st.recados.set(c.comandaId, texto);
+    else st.aviso = `${c.cliente}: ${texto}`;
+  }
+
   async function cobrar(c) {
     agir(() => { c.gravando = true; });
     try {
-      await banco.cobrar(c.lancamentos.map((l) => l.id));
+      const cobrancaId = await banco.cobrar(c.lancamentos.map((l) => l.id));
+      st.cobrado = { cobrancaId, cliente: c.cliente, em: agora() };
     } catch (e) {
-      st.recados.set(c.comandaId, e.message);
+      avisarFalha(c, e.message);
     }
     agir(() => { if (st.confirmando === c) st.confirmando = null; });
+  }
+
+  // Só o que estava na tela quando a confirmação abriu; o que chega depois fica.
+  async function apagarComanda(c) {
+    agir(() => { c.gravando = true; });
+    const r = await Promise.allSettled(c.lancamentos.map((l) => banco.cancelar(l.id, { enviado: Boolean(l.recebidoEm) })));
+    const falhas = r.filter((x) => x.status === 'rejected');
+    if (falhas.length) avisarFalha(c, `${falhas.length === r.length ? 'Nada' : 'Nem tudo'} foi apagado. ${falhas[0].reason.message}`);
+    agir(() => { if (st.confirmando === c) st.confirmando = null; });
+  }
+
+  function confirmarComanda(comandaId, acao) {
+    pedirConfirmacao(() => {
+      const atual = st.abertas.find((x) => x.comandaId === comandaId);
+      st.recados.delete(comandaId);
+      Object.assign(st, { aviso: '', cancelando: null });
+      if (atual) st.confirmando = { acao, comandaId, cliente: atual.cliente, lancamentos: atual.lancamentos, gravando: false };
+    });
+  }
+
+  function perguntaDaComanda(a, c) {
+    const apagar = c.acao === 'apagar';
+    const n = c.lancamentos.length;
+    return el('div', { class: 'nota' },
+      el('p', { class: 'pergunta' }, apagar
+        ? `Apagar ${plural(n, 'item', 'itens')} de ${c.cliente}? ${n === 1 ? 'Ele não será cobrado.' : 'Eles não serão cobrados.'}`
+        : `Já cobrou de ${c.cliente}: ${emFrase(somarItens(c.lancamentos, st.itens))}?`),
+      a.lancamentos.some((l) => !c.lancamentos.some((x) => x.id === l.id)) && el('p', {}, 'Chegou item novo, que continua aberto.'),
+      el('div', { class: 'botoes' },
+        botao(apagar ? 'Não' : 'Ainda não', () => agir(() => { st.confirmando = null; }), { disabled: c.gravando }),
+        botao(apagar ? 'Apagar tudo' : 'Sim, está cobrado', () => (apagar ? apagarComanda(c) : cobrar(c)), {
+          class: apagar ? 'apagar mesmo' : 'acao', disabled: c.gravando || cedo() || semConexao(),
+        })));
   }
 
   function cancelar(l) {
@@ -138,7 +185,9 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
   function montarAberta(cartao, a) {
     cartao.setAttribute('aria-label', a.cliente);
     const limite = agora().getTime() - DESTAQUE_MS;
-    cartao.classList.toggle('nova', a.lancamentos.some((l) => st.vistos.get(l.id) > limite));
+    const nova = a.lancamentos.some((l) => st.vistos.get(l.id) > limite);
+    cartao.classList.toggle('nova', nova);
+    cartao.classList.toggle('confirmando', st.confirmando?.comandaId === a.comandaId);
     if (st.corrigindo?.comandaId === a.comandaId) {
       if (!cartao.contains(st.corrigindo.form)) {
         cartao.replaceChildren(st.corrigindo.form);
@@ -152,32 +201,27 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     const recado = st.recados.get(a.comandaId);
     trocar(cartao,
       el('div', { class: 'topo' },
-        el('h3', {}, a.cliente), el('span', { class: 'fraco' }, `último item ${quando(a.ultimoEm, agora())}`)),
+        el('h3', {}, a.cliente), nova && !c && el('span', { class: 'selo' }, 'Item novo'),
+        el('span', { class: 'fraco' }, `último item ${quando(a.ultimoEm, agora())}`)),
       a.repetida && el('p', { class: 'nota' }, 'Há outra comanda com este nome.'),
       jaCobrada && !c && el('p', { class: 'fraco' }, `Já cobrada ${jaCobrada.cobradoEm >= st.dia ? 'às' : 'em'} ${quando(jaCobrada.cobradoEm, agora())}. Estes itens chegaram depois.`),
       recado && el('p', { class: 'nota alerta', role: 'alert' }, recado),
-      totais(c ? c.lancamentos : a.lancamentos),
+      el('div', { class: 'valor' }, totais(c ? c.lancamentos : a.lancamentos),
+        !c && botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: 'acao cobrar', disabled: semConexao() })),
       c
-        ? el('div', { class: 'nota' },
-          el('p', {}, 'Confirmar a cobrança destes itens?'),
-          a.lancamentos.some((l) => !c.lancamentos.some((x) => x.id === l.id)) && el('p', {}, 'Chegou item novo, que continua aberto.'),
-          el('div', { class: 'botoes' },
-            botao('Voltar', () => agir(() => { st.confirmando = null; }), { disabled: c.gravando }),
-            botao('Confirmar', () => cobrar(c), { class: 'acao', disabled: c.gravando || cedo() || semConexao() })))
+        ? perguntaDaComanda(a, c)
         : [detalhesDe(a), el('div', { class: 'botoes' },
-          botao('Corrigir nome', () => agir(() => { st.corrigindo = { comandaId: a.comandaId, ...formularioDeNome(a) }; }), { class: 'texto' }),
-          botao('Cobrado', () => pedirConfirmacao(() => {
-            const atual = st.abertas.find((x) => x.comandaId === a.comandaId);
-            st.recados.delete(a.comandaId);
-            st.aviso = '';
-            if (atual) st.confirmando = { comandaId: a.comandaId, cliente: atual.cliente, lancamentos: atual.lancamentos, gravando: false };
-          }), { class: 'acao', disabled: semConexao() }))]);
+            botao('Corrigir nome', () => agir(() => { st.corrigindo = { comandaId: a.comandaId, ...formularioDeNome(a) }; }), { class: 'texto' }),
+            botao('Apagar comanda', () => confirmarComanda(a.comandaId, 'apagar'), { class: 'apagar', disabled: semConexao() }))]);
   }
 
   // ---------- Cobradas hoje ----------
 
   async function desfazer(cobrancaId) {
-    agir(() => { st.desfazendo = null; st.aviso = ''; });
+    agir(() => {
+      Object.assign(st, { desfazendo: null, aviso: '' });
+      if (st.cobrado?.cobrancaId === cobrancaId) st.cobrado = null;
+    });
     try {
       await banco.desfazer(cobrancaId);
     } catch (e) {
@@ -190,9 +234,22 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     trocar(cartao,
       el('div', { class: 'topo' }, el('h3', {}, c.cliente), el('span', { class: 'fraco' }, `Cobrada às ${quando(c.cobradoEm, agora())}`)),
       totais(c.lancamentos),
-      el('div', { class: 'botoes' }, st.desfazendo === c.cobrancaId
-        ? [botao('Não', () => agir(() => { st.desfazendo = null; })), botao('Desfazer mesmo', () => desfazer(c.cobrancaId), { disabled: cedo() || semConexao() })]
-        : botao('Desfazer', () => pedirConfirmacao(() => { st.desfazendo = c.cobrancaId; }), { disabled: semConexao() })));
+      botoesDeDesfazer(c.cobrancaId));
+  }
+
+  const botoesDeDesfazer = (id) => el('div', { class: 'botoes', 'data-id': id }, st.desfazendo === id
+    ? [botao('Não', () => agir(() => { st.desfazendo = null; })), botao('Desfazer mesmo', () => desfazer(id), { disabled: cedo() || semConexao() })]
+    : botao('Desfazer', () => pedirConfirmacao(() => { st.desfazendo = id; }), { disabled: semConexao() }));
+
+  function avisoDeCobrado() {
+    const c = st.cobrado;
+    if (!c) return null;
+    if (st.cobradas.some((x) => x.cobrancaId === c.cobrancaId)) c.visto = true;
+    // Sumiu das cobradas: outro aparelho desfez.
+    else if (c.visto) st.cobrado = null;
+    if (agora() - c.em > AVISO_MS && st.desfazendo !== c.cobrancaId) st.cobrado = null;
+    return st.cobrado && el('div', { class: 'enviado', role: 'status' },
+      el('b', {}, `Cobrança de ${c.cliente} feita às ${quando(c.em, agora())}`), botoesDeDesfazer(c.cobrancaId));
   }
 
   // ---------- Tela ----------
@@ -203,10 +260,13 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
     const abertas = st.aba === 'abertas';
     const hoje = cobradasHoje();
     const naTela = abertas ? st.abertas : hoje;
-    const aba = (nome, texto) => botao(texto, () => agir(() => { st.aba = nome; }), { 'aria-pressed': st.aba === nome });
+    const aba = (nome, texto) => botao(texto, () => agir(() => {
+      Object.assign(st, { aba: nome, desfazendo: null, cancelando: null });
+      if (!st.confirmando?.gravando) st.confirmando = null;
+    }), { 'aria-pressed': st.aba === nome });
     trocar(barra,
       el('h2', {}, 'Caixa'),
-      aba('abertas', `Abertas ${st.abertas.length}`), aba('cobradas', `Cobradas hoje ${hoje.length}`),
+      aba('abertas', `Para cobrar ${st.abertas.length}`), aba('cobradas', `Cobradas hoje ${hoje.length}`),
       botao('Lançar item', aoLancar),
       botao('Sair', () => (st.fila.length ? agir(() => { st.saindo = true; }) : aoSair()), { class: 'texto' }));
 
@@ -215,12 +275,13 @@ export function montarRecepcao(raiz, { banco, saida, usuario, agora = () => new 
       st.saindo && st.fila.length > 0 && avisoDeSaida(st.fila, () => agir(() => { st.saindo = false; }), aoSair),
       (!navigator.onLine || (st.carregou && st.doCache)) && el('p', { class: 'nota alerta', role: 'status' }, 'Sem conexão. A tela pode estar desatualizada.'),
       st.aviso && el('p', { class: 'nota alerta', role: 'alert' }, st.aviso),
+      abertas && avisoDeCobrado(),
       recusados > 0 && el('p', { class: 'nota alerta' }, `${plural(recusados, 'envio recusado', 'envios recusados')}. Abra Lançar item para resolver.`));
 
     desenharCartoes(naTela, abertas ? 'comandaId' : 'cobrancaId', abertas ? montarAberta : montarCobrada);
     vazio.hidden = naTela.length > 0;
     if (!st.carregou) vazio.textContent = navigator.onLine ? 'Carregando comandas.' : 'As comandas aparecem quando a conexão voltar.';
-    else vazio.textContent = abertas ? 'Nenhuma comanda aberta.' : 'Nenhuma cobrança hoje.';
+    else vazio.textContent = abertas ? 'Nada para cobrar.' : 'Nenhuma cobrança hoje.';
   }
 
   function anotarNovos(abertas, doCache) {

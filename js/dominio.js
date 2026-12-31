@@ -80,6 +80,15 @@ export function abertasComNome(nome, abertas) {
   return busca ? abertas.filter((a) => normalizarNome(a.cliente) === busca) : [];
 }
 
+// Sugestões enquanto a pessoa digita: nome inteiro primeiro, depois quem começa igual.
+export function abertasParecidas(nome, abertas, maximo = 3) {
+  const busca = normalizarNome(nome);
+  if (busca.length < NOME_MIN) return [];
+  const iguais = abertasComNome(nome, abertas);
+  const comeco = abertas.filter((a) => a.cliente !== SEM_NOME && !iguais.includes(a) && normalizarNome(a.cliente).startsWith(busca));
+  return [...iguais, ...comeco].slice(0, Math.max(maximo, iguais.length));
+}
+
 export function acharAberta(nome, abertas) {
   const busca = normalizarNome(nome);
   if (!busca) return null;

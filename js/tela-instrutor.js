@@ -1,4 +1,4 @@
-import { abertasComNome, acharAberta, CAIXA, horaDe, QTD_MAX, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
+import { abertasComNome, abertasParecidas, acharAberta, CAIXA, horaDe, NOME_MAX, QTD_MAX, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { lerFrase } from './fala.js';
 import { criarVoz } from './voz.js';
@@ -9,6 +9,11 @@ const ATALHOS = { municao: [5, 10, CAIXA], cartucho: [1, 5, 10] };
 const contarItens = (envios) => envios.reduce((n, e) => n + e.lancamentos.length, 0);
 // Espera antes de aceitar a confirmação, para um clique duplo não confirmar o que ninguém leu.
 export const ESPERA_MS = 500;
+
+function quantos(item) {
+  if (!validarQtd(item.qtd)) return 'quantos?';
+  return item.tipo === 'alvo' ? plural(item.qtd, 'alvo', 'alvos') : plural(item.qtd, 'tiro', 'tiros');
+}
 
 const resumo = (itens) => itens.map((i) => `${i.nome} ${i.qtd}`).join(' · ');
 
@@ -24,7 +29,7 @@ export function avisoDeSaida(fila, aoFicar, aoSair) {
 export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar = null }) {
   const st = {
     abertas: [], itens: [], doCache: true, carregou: false, fila: saida.listar(),
-    aviso: '', confirmando: null, ed: null, voz: null, travado: false, prontoEm: 0, lista: null,
+    aviso: '', confirmando: null, paraApagar: new Set(), ed: null, voz: null, travado: false, prontoEm: 0, lista: null, enviado: null,
   };
   let encerrada = false;
   const ehRecepcao = usuario.papel === 'recepcao';
@@ -58,17 +63,31 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     desenhar();
   }
 
+  // Só diz que chegou quando o envio saiu da fila, que é quando o servidor confirmou.
+  function avisoDeEnvio() {
+    const e = st.enviado;
+    if (!e) return null;
+    const naFila = st.fila.some((x) => x.id === e.id);
+    if (naFila && semSinal()) return null;
+    return el('div', { class: naFila ? 'enviado indo' : 'enviado', role: 'status' },
+      el('b', {}, naFila ? 'Enviando ao caixa' : 'Chegou no caixa'), el('span', {}, e.texto));
+  }
+
   function listaVazia() {
     if (st.abertas.length) return null;
     let texto = 'Nenhuma comanda aberta.';
-    if (!st.carregou || st.doCache) texto = navigator.onLine ? 'Carregando comandas.' : 'Sem sinal. As comandas aparecem quando ele voltar.';
-    return el('p', { class: 'vazio' }, texto);
+    let dica = 'Toque em Nova comanda e escreva o nome do cliente.';
+    if (!st.carregou || st.doCache) {
+      texto = navigator.onLine ? 'Carregando comandas.' : 'Sem sinal. As comandas aparecem quando ele voltar.';
+      dica = null;
+    }
+    return el('div', { class: 'vazio' }, el('p', {}, texto), dica && el('p', { class: 'fraco' }, dica));
   }
 
   function desenharLista() {
     // As três partes ficam: só o conteúdo muda, para a rolagem não voltar ao topo.
     if (!st.lista) {
-      st.lista = [el('div', { class: 'barra' }), el('div', { class: 'corpo' }), el('div', { class: 'pe dois' })];
+      st.lista = [el('div', { class: 'barra' }), el('div', { class: 'corpo' }), el('div', { class: 'pe principal' })];
       raiz.replaceChildren(...st.lista);
     }
     const [barra, corpo, pe] = st.lista;
@@ -80,17 +99,22 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     trocar(corpo,
       st.confirmando === 'sair' && st.fila.length > 0 && avisoDeSaida(st.fila, () => confirmar(null), aoSair),
       st.aviso && el('p', { class: 'nota', role: 'status' }, st.aviso),
+      avisoDeEnvio(),
       faixaDeEspera(),
       st.fila.filter((e) => e.estado === 'recusado').map(cartaoRecusado),
+      st.abertas.length > 0 && el('h3', { class: 'secao' }, 'Abertas'),
+      st.abertas.length > 0 && el('p', { class: 'fraco' }, 'Toque no nome para somar ou apagar.'),
       st.abertas.map((a) => botao([
-        el('b', {}, a.cliente), el('span', { class: 'fraco' }, resumo(somarItens(a.lancamentos, st.itens))),
+        el('b', {}, a.cliente), el('span', { class: 'consumo' }, resumo(somarItens(a.lancamentos, st.itens))),
         a.repetida && el('span', { class: 'fraco' }, 'Há outra comanda com este nome.'),
-        el('span', { class: 'fraco dica' }, 'Toque para somar ou apagar'),
-      ], () => abrirComanda(a.comandaId), { class: 'linha', 'data-id': a.comandaId })),
+      ], () => abrirComanda(a.comandaId), { class: st.enviado?.comandaId === a.comandaId ? 'linha recente' : 'linha', 'data-id': a.comandaId })),
       listaVazia());
     trocar(pe,
-      botao('Nova comanda', () => abrirComanda(null), { disabled: st.travado }),
-      botao('Falar', abrirVoz, { class: 'acao', disabled: st.travado }));
+      botao('Nova comanda', () => {
+        abrirComanda(null);
+        st.ed.partes.nome.querySelector('input').focus({ preventScroll: true });
+      }, { class: 'acao', disabled: st.travado }),
+      botao('Falar', abrirVoz, { disabled: st.travado }));
   }
 
   // ---------- Lançar itens numa comanda ----------
@@ -99,7 +123,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
   function sairDaLista() {
     if (!st.ed && !st.voz) history.pushState({ comanda: true }, '');
     st.voz?.mic?.parar();
-    Object.assign(st, { lista: null, aviso: '', confirmando: null, voz: null, ed: null });
+    Object.assign(st, { lista: null, aviso: '', confirmando: null, voz: null, ed: null, enviado: null });
   }
 
   function abrirComanda(comandaId) {
@@ -107,7 +131,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     sairDaLista();
     st.ed = {
       envioId: banco.novoId(), comandaId: comandaId ?? banco.novoId(), nova: !comandaId, cliente: aberta?.cliente ?? '',
-      itens: new Map(), erro: '', ouvido: null, partes: null,
+      itens: new Map(), ativo: null, outra: false, erro: '', ouvido: null, partes: null,
     };
     montarEdicao();
   }
@@ -115,9 +139,9 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
   function montarEdicao() {
     const { ed } = st;
     const partes = {
-      titulo: el('h2'), ouvido: el('div'), teclas: el('div', { class: 'teclas' }), aviso: el('div'), itens: el('div', { class: 'corpo-itens' }),
-      lancados: el('div'), erro: el('p', { role: 'alert' }), enviar: botao('Enviar', enviar, { class: 'acao' }),
-      nome: el('label', {}, 'Cliente', el('input', {
+      titulo: el('h2'), ouvido: el('div'), pergunta: el('h3', { class: 'secao' }), teclas: el('div', { class: 'teclas' }), aviso: el('div'), itens: el('div', { class: 'corpo-itens' }),
+      lancados: el('div'), erro: el('p', { role: 'alert' }), enviar: botao('', enviar),
+      nome: el('label', {}, 'Nome do cliente', el('input', {
         maxlength: 60, autocomplete: 'off', autocapitalize: 'words', value: ed.nova ? ed.cliente : '',
         aoDigitar: (e) => { ed.cliente = e.target.value; ed.erro = ''; desenharEdicao(); },
       })),
@@ -125,7 +149,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     ed.partes = partes;
     raiz.replaceChildren(
       el('div', { class: 'barra' }, botao('Voltar', () => history.back(), { class: 'texto' }), partes.titulo),
-      el('div', { class: 'corpo' }, partes.ouvido, partes.nome, partes.aviso, partes.teclas, partes.itens, partes.lancados),
+      el('div', { class: 'corpo' }, partes.ouvido, partes.nome, partes.aviso, partes.pergunta, partes.teclas, partes.itens, partes.lancados),
       el('div', { class: 'pe' }, partes.erro, partes.enviar));
     desenharItens();
     desenharEdicao();
@@ -146,24 +170,53 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     partes.nome.hidden = !ed.nova;
     trocar(partes.ouvido, ed.ouvido && notaDoOuvido(ed.ouvido));
 
-    const iguais = ed.nova ? abertasComNome(ed.cliente, st.abertas) : [];
-    const varias = iguais.length > 1;
-    trocar(partes.aviso, iguais.length > 0 && el('div', { class: 'nota alerta' },
-      el('p', {}, varias ? 'Há mais de uma comanda aberta com esse nome.' : 'Já existe uma comanda aberta com esse nome.'),
-      el('div', { class: 'botoes' }, iguais.map((a) => botao(
-        varias ? `Usar a que tem ${resumo(somarItens(a.lancamentos, st.itens))}` : 'Usar a aberta',
-        () => usarAberta(a.comandaId), { 'data-id': a.comandaId },
-      )))));
+    // Quem já disse que é outra pessoa só é avisado de nome igual.
+    const buscar = ed.outra ? abertasComNome : abertasParecidas;
+    const parecidas = ed.nova ? buscar(ed.cliente, st.abertas) : [];
+    trocar(partes.aviso, parecidas.length > 0 && el('div', { class: 'nota alerta' },
+      el('p', {}, parecidas.length > 1 ? 'Já tem comanda aberta. É uma destas?' : 'Já tem comanda aberta. É a mesma pessoa?'),
+      parecidas.map((a) => botao([
+        el('b', {}, `Somar em ${a.cliente}`), ' ', el('span', { class: 'consumo' }, resumo(somarItens(a.lancamentos, st.itens))),
+      ], () => usarAberta(a.comandaId), { class: 'linha', 'data-id': a.comandaId }))));
 
-    trocar(partes.teclas, st.itens.filter((i) => i.ativo).map((i) => botao(i.nome, () => alternarItem(i.id), { 'aria-pressed': ed.itens.has(i.id) })));
+    partes.pergunta.textContent = ed.nova ? 'O que foi usado' : 'O que mais foi usado?';
+    trocar(partes.teclas, st.itens.filter((i) => i.ativo).map((i) => {
+      const escolhido = ed.itens.get(i.id);
+      return botao(escolhido ? [i.nome, el('small', {}, quantos(escolhido))] : i.nome, () => tocarItem(i.id), {
+        'aria-label': i.nome,
+        'aria-pressed': Boolean(escolhido),
+        'aria-description': escolhido ? quantos(escolhido) : '',
+        class: escolhido && `${validarQtd(escolhido.qtd) ? 'pronto' : 'falta'}${ed.ativo === i.id ? ' ativo' : ''}`,
+      });
+    }));
     trocar(partes.lancados, aberta && [
-      el('b', {}, 'Já lançado'),
+      el('h3', { class: 'secao' }, 'Já lançado'),
+      el('p', { class: 'fraco' }, 'Lançou errado? Apague aqui.'),
       semSinal() && el('p', { class: 'fraco' }, 'Sem sinal, só dá para apagar item que ainda não foi enviado.'),
       ...aberta.lancamentos.map(linhaLancada),
       apagarTudo(aberta),
     ]);
     partes.erro.textContent = ed.erro;
-    partes.enviar.textContent = ed.itens.size ? `Enviar ${plural(ed.itens.size, 'item', 'itens')}` : 'Enviar';
+    const falta = oQueFalta();
+    partes.enviar.className = falta ? 'grande espera' : 'grande acao';
+    trocar(partes.enviar, falta?.texto ?? ['Enviar ao caixa', ' ', el('small', {}, resumo(emOrdem()))]);
+  }
+
+  const emOrdem = () => st.itens.filter((i) => st.ed.itens.has(i.id)).map((i) => st.ed.itens.get(i.id));
+
+  // O próximo passo, nas palavras do botão de baixo. Sem nada faltando, o botão envia.
+  function oQueFalta() {
+    const { ed } = st;
+    if (ed.nova && !validarCliente(ed.cliente).ok) {
+      return { texto: ed.cliente.trim().length > NOME_MAX ? 'O nome pode ter até 60 letras' : 'Escreva o nome do cliente', campo: () => ed.partes.nome.querySelector('input') };
+    }
+    if (!ed.itens.size) return { texto: 'Agora toque no que foi usado' };
+    const [id, item] = [...ed.itens].find(([, i]) => !validarQtd(i.qtd)) ?? [];
+    if (!item) return null;
+    return {
+      texto: item.qtd === null ? `Falta a quantidade de ${item.nome}` : `A quantidade de ${item.nome} deve ser de 1 a ${QTD_MAX}`,
+      campo: () => { abrirQuantidade(id); return ed.partes.itens.querySelector('input'); },
+    };
   }
 
   function notaDoOuvido(o) {
@@ -181,7 +234,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
 
   function separarPessoa() {
     const { ed } = st;
-    Object.assign(ed, { nova: true, comandaId: banco.novoId(), cliente: ed.ouvido.nome });
+    Object.assign(ed, { nova: true, outra: true, comandaId: banco.novoId(), cliente: ed.ouvido.nome });
     ed.ouvido.somou = false;
     ed.partes.nome.querySelector('input').value = ed.cliente;
     desenharEdicao();
@@ -213,18 +266,27 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     desenharEdicao();
   }
 
+  // Vale o que estava na tela quando a pergunta abriu; o que chega depois fica.
+  function perguntarApagarTudo(comandaId) {
+    const lancamentos = st.abertas.find((a) => a.comandaId === comandaId)?.lancamentos ?? [];
+    st.paraApagar = new Set(lancamentos.filter(podeApagar).map((l) => l.id));
+    confirmar('comanda');
+  }
+
   function apagarTudo(aberta) {
-    const meus = aberta.lancamentos.filter(podeApagar);
+    const perguntando = st.confirmando === 'comanda';
+    const meus = aberta.lancamentos.filter((l) => podeApagar(l) && (!perguntando || st.paraApagar.has(l.id)));
     if (!meus.length) return null;
     const inteira = meus.length === aberta.lancamentos.length;
     const semAcao = meus.some(presoSemSinal);
     const quantos = plural(meus.length, 'item', 'itens');
-    if (st.confirmando !== 'comanda') {
+    if (!perguntando) {
       const texto = inteira ? 'Apagar comanda' : `Apagar ${meus.length === 1 ? 'meu' : 'meus'} ${quantos}`;
-      return el('div', { class: 'botoes tudo' }, botao(texto, () => confirmar('comanda'), { class: 'apagar', disabled: semAcao }));
+      return el('div', { class: 'botoes tudo' }, botao(texto, () => perguntarApagarTudo(aberta.comandaId), { class: 'apagar', disabled: semAcao }));
     }
     return el('div', { class: 'nota' },
       el('p', {}, `Apagar ${quantos} de ${aberta.cliente}?`),
+      aberta.lancamentos.some((l) => podeApagar(l) && !st.paraApagar.has(l.id)) && el('p', {}, 'Chegou item novo, que continua aberto.'),
       el('div', { class: 'botoes' },
         botao('Não', () => confirmar(null)),
         botao('Apagar tudo', () => cancelarTodos(aberta), { class: 'apagar mesmo', disabled: cedo() || semAcao })));
@@ -234,7 +296,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     const { ed } = st;
     // O botão pode ser de um desenho anterior: vale a lista de agora.
     const lancamentos = st.abertas.find((a) => a.comandaId === comandaId)?.lancamentos ?? [];
-    const meus = lancamentos.filter(podeApagar);
+    const meus = lancamentos.filter((l) => podeApagar(l) && st.paraApagar.has(l.id));
     const inteira = meus.length === lancamentos.length;
     Promise.allSettled(meus.map((l) => banco.cancelar(l.id, { enviado: Boolean(l.recebidoEm) }))).then((r) => {
       const falha = r.find((x) => x.status === 'rejected');
@@ -255,66 +317,83 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     lancamentoId: banco.novoId(), nome: item.nome, tipo: item.tipo, qtd, sugerida,
   });
 
-  function alternarItem(id) {
+  // Tocar escolhe e abre a quantidade; tocar de novo só reabre. Quem remove é o Tirar.
+  function tocarItem(id) {
     const { ed } = st;
-    if (!ed.itens.delete(id)) ed.itens.set(id, itemNovo(st.itens.find((i) => i.id === id)));
+    if (!ed.itens.has(id)) ed.itens.set(id, itemNovo(st.itens.find((i) => i.id === id)));
     ed.erro = '';
+    abrirQuantidade(id);
+  }
+
+  function tirarItem(id) {
+    st.ed.itens.delete(id);
+    // Abrir outro item aqui poria o Tirar dele debaixo do segundo toque.
+    abrirQuantidade(null);
+  }
+
+  function abrirQuantidade(id) {
+    st.ed.ativo = id;
     desenharItens();
     desenharEdicao();
   }
 
+  // Uma quantidade por vez, para a tela não crescer: as outras ficam escritas nos botões.
   function desenharItens() {
     const { ed } = st;
-    ed.partes.itens.replaceChildren(...[...ed.itens.values()].map((item) => {
-      const campo = el('input', {
-        inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': `Quantidade de ${item.nome}`, value: item.qtd ?? '',
-        aoDigitar: () => { item.sugerida = false; item.qtd = /^\d+$/.test(campo.value.trim()) ? Number(campo.value) : NaN; },
-      });
-      const somar = (n) => () => {
-        const base = n === CAIXA && item.sugerida ? 0 : item.qtd || 0;
-        item.qtd = Math.min(QTD_MAX, Math.max(1, base + n));
+    const id = ed.ativo;
+    const item = ed.itens.get(id);
+    if (!item) {
+      ed.partes.itens.replaceChildren();
+      return;
+    }
+    const campo = el('input', {
+      inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': `Quantidade de ${item.nome}`, value: Number.isNaN(item.qtd) ? '' : item.qtd ?? '',
+      aoDigitar: () => {
+        const texto = campo.value.trim();
         item.sugerida = false;
-        campo.value = item.qtd;
-      };
-      return el('div', { class: 'item' },
-        el('b', {}, item.nome),
-        botao('−', somar(-1), { 'aria-label': `Menos ${item.nome}` }), campo, botao('+', somar(1), { 'aria-label': `Mais ${item.nome}` }),
-        ATALHOS[item.tipo] && el('div', { class: 'mais' }, ATALHOS[item.tipo].map((n) => botao(
-          n === CAIXA ? `Caixa ${n}` : `+${n}`, somar(n), { 'aria-label': `${item.nome}: mais ${n}` },
-        ))));
-    }));
-  }
-
-  function conferir() {
-    const { ed } = st;
-    const v = validarCliente(ed.cliente);
-    if (ed.nova && !v.ok) return v.erro;
-    if (!ed.itens.size) return 'Escolha pelo menos um item.';
-    const errado = [...ed.itens.values()].find((i) => !validarQtd(i.qtd));
-    if (errado && errado.qtd === null) return `Informe a quantidade de ${errado.nome}.`;
-    return errado ? `A quantidade de ${errado.nome} deve ser de 1 a ${QTD_MAX}.` : null;
+        if (texto) item.qtd = /^\d+$/.test(texto) ? Number(texto) : NaN;
+        else item.qtd = null;
+        desenharEdicao();
+      },
+    });
+    const somar = (n) => () => {
+      const base = n === CAIXA && item.sugerida ? 0 : item.qtd || 0;
+      item.qtd = Math.min(QTD_MAX, Math.max(1, base + n));
+      item.sugerida = false;
+      campo.value = item.qtd;
+      desenharEdicao();
+    };
+    ed.partes.itens.replaceChildren(el('div', { class: 'item' },
+      el('b', {}, item.nome),
+      botao('−', somar(-1), { 'aria-label': `Menos ${item.nome}` }), campo, botao('+', somar(1), { 'aria-label': `Mais ${item.nome}` }),
+      ATALHOS[item.tipo] && el('div', { class: 'mais' }, ATALHOS[item.tipo].map((n) => botao(
+        n === CAIXA ? `Caixa ${n}` : `+${n}`, somar(n), { 'aria-label': `${item.nome}: mais ${n}` },
+      ))),
+      el('div', { class: 'botoes' }, botao(`Tirar ${item.nome}`, () => tirarItem(id), { class: 'texto' }))));
   }
 
   function enviar() {
     const { ed } = st;
-    ed.erro = conferir() ?? '';
-    if (!ed.erro) {
-      const cliente = validarCliente(ed.cliente).valor;
-      try {
-        banco.enviar({
-          id: ed.envioId, comandaId: ed.comandaId, cliente: ed.nova ? cliente : null, rotulo: cliente, criadoEm: new Date().toISOString(),
-          lancamentos: [...ed.itens].map(([itemId, i]) => ({
-            id: i.lancamentoId, itemId, itemNome: st.itens.find((x) => x.id === itemId)?.nome ?? i.nome, qtd: i.qtd,
-          })),
-        });
-      } catch (e) {
-        ed.erro = e.message;
-      }
+    const falta = oQueFalta();
+    if (falta) {
+      falta.campo?.().focus();
+      return;
     }
-    if (ed.erro) {
+    const cliente = validarCliente(ed.cliente).valor;
+    ed.erro = '';
+    try {
+      banco.enviar({
+        id: ed.envioId, comandaId: ed.comandaId, cliente: ed.nova ? cliente : null, rotulo: cliente, criadoEm: new Date().toISOString(),
+        lancamentos: [...ed.itens].map(([itemId, i]) => ({
+          id: i.lancamentoId, itemId, itemNome: st.itens.find((x) => x.id === itemId)?.nome ?? i.nome, qtd: i.qtd,
+        })),
+      });
+    } catch (e) {
+      ed.erro = e.message;
       desenharEdicao();
       return;
     }
+    st.enviado = { id: ed.envioId, comandaId: ed.comandaId, texto: `${cliente}: ${resumo(emOrdem())}` };
     // O segundo toque de um toque duplo cai onde estava o Enviar: os botões do pé esperam um instante.
     st.travado = true;
     setTimeout(() => { st.travado = false; desenhar(); }, 400);
@@ -333,7 +412,7 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     partes.aprovar = botao('Aprovar texto', () => {
       if (campo.value.trim()) preencherComanda(campo.value);
       else mudarVoz(voz, { erro: 'Fale ou digite a frase.' });
-    }, { class: 'acao' });
+    });
     const escrever = (t) => { campo.value = `${voz.antes} ${t}`.trim(); };
     voz.mic = criarVoz({
       Reconhecimento: window.SpeechRecognition ?? window.webkitSpeechRecognition,
@@ -364,9 +443,11 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     const { campo, microfone, limpar, aprovar } = voz.partes;
     const temTexto = Boolean(campo.value.trim());
     const podeFalar = voz.mic.disponivel && navigator.onLine;
-    let ajuda = 'Toque e diga nome, quantidade e calibre.';
-    if (temTexto) ajuda = 'Pausado. Continue falando, corrija o texto ou aprove.';
-    if (voz.ouvindo) ajuda = 'Ouvindo. Toque em Pausar para conversar ou conferir.';
+    let titulo = 'Toque e diga nome, quantidade e calibre';
+    let ajuda = null;
+    if (temTexto) [titulo, ajuda] = ['Confira o texto. Está certo?', 'Dá para continuar falando ou corrigir antes de aprovar.'];
+    if (voz.ouvindo) [titulo, ajuda] = ['Ouvindo', 'Toque em Pausar para conversar ou conferir.'];
+    if (!podeFalar) titulo = temTexto ? 'Confira o texto. Está certo?' : 'Digite a frase';
     if (!voz.mic.disponivel) ajuda = 'O microfone não está disponível neste navegador. Digite a frase ou use o microfone do teclado.';
     else if (!navigator.onLine) ajuda = 'A voz precisa de internet. Digite a frase ou lance tocando.';
     let [nome, rotulo] = temTexto ? ['Continuar', 'Continuar a falar'] : ['Falar', 'Começar a falar'];
@@ -374,11 +455,15 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
     // Ouvindo, o texto é da voz: corrigir ou aprovar no meio perderia o que ainda está chegando.
     campo.readOnly = voz.ouvindo;
     aprovar.disabled = voz.ouvindo;
+    aprovar.className = temTexto && !voz.ouvindo ? 'grande acao' : 'grande espera';
+    aprovar.textContent = temTexto ? 'Aprovar texto' : `${podeFalar ? 'Fale' : 'Digite a frase'} primeiro`;
+    if (voz.ouvindo) aprovar.textContent = 'Pause para aprovar';
     trocar(limpar, temTexto && !voz.ouvindo && el('div', { class: 'botoes' }, botao('Limpar', () => {
       campo.value = '';
       mudarVoz(voz, { erro: '' });
     })));
     trocar(microfone,
+      el('h3', { class: 'secao centro' }, titulo),
       podeFalar && botao(nome, () => {
         if (voz.ouvindo) {
           voz.mic.parar();
@@ -386,8 +471,8 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
         }
         mudarVoz(voz, { ouvindo: true, erro: '', antes: campo.value.trim() });
         voz.mic.iniciar();
-      }, { class: voz.ouvindo ? 'acao microfone ouvindo' : 'acao microfone', 'aria-label': rotulo }),
-      el('p', { class: 'fraco centro' }, ajuda),
+      }, { class: `microfone${voz.ouvindo ? ' ouvindo' : ''}${temTexto && !voz.ouvindo ? '' : ' acao'}`, 'aria-label': rotulo }),
+      ajuda && el('p', { class: 'fraco centro' }, ajuda),
       voz.erro && el('p', { class: 'nota alerta', role: 'alert' }, voz.erro));
   }
 
@@ -404,6 +489,8 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
       if (item) ed.itens.set(item.id, itemNovo(item, i.qtd, i.semQtd && i.qtd === qtdInicial(item.tipo)));
       else foraDaLista.push(i.nome);
     }
+    // Abre a quantidade do que ainda precisa dela.
+    ed.ativo = ([...ed.itens].find(([, i]) => i.qtd === null) ?? [...ed.itens][0])?.[0] ?? null;
     if (ed.nova) ed.cliente = lido.nome;
     ed.partes.nome.querySelector('input').value = ed.cliente;
     ed.ouvido = {
@@ -446,7 +533,12 @@ export function montarInstrutor(raiz, { banco, saida, usuario, aoSair, aoVoltar 
   const encerrar = [
     banco.observarItens((itens) => { st.itens = itens; desenhar(); }, aoFalhar),
     banco.observarAbertas(({ abertas, doCache }) => { Object.assign(st, { abertas, doCache, carregou: true }); desenhar(); }, aoFalhar),
-    saida.observar((fila) => { st.fila = fila; desenhar(); }),
+    saida.observar((fila) => {
+      st.fila = fila;
+      // Recusado sai da fila ao descartar: sem isto, pareceria que chegou.
+      if (fila.some((e) => e.id === st.enviado?.id && e.estado === 'recusado')) st.enviado = null;
+      desenhar();
+    }),
   ];
   const relogio = setInterval(() => { if (!st.ed && !st.voz && st.fila.length) desenhar(); }, 1000);
   window.addEventListener('popstate', aoVoltarNoAparelho);
