@@ -1,11 +1,9 @@
 // Quem está usando este aparelho e a chave dele, guardadas só no navegador.
 import { normalizarNome, validarCliente } from './dominio.js';
 import { criarArquivo } from './arquivo.js';
-import { dataLocal, lerValidade } from './validade.js';
 
 const ACESSO = 'comanda-teste:acesso';
 const COPIA = 'comanda-teste:copia';
-const ADIADO = 'comanda-teste:aviso';
 const PAPEIS = ['instrutor', 'recepcao'];
 const CHAVE_VALIDA = /^github_pat_\w{20,}$/;
 
@@ -42,11 +40,10 @@ export function criarAcesso({ storage, repo, buscar }) {
   }
 
   // A chave só fica guardada depois de abrir e gravar no repositório.
-  async function adotarChave(pessoa, digitada, digitadaValidade) {
+  async function adotarChave(pessoa, digitada) {
     const chave = acharChave(digitada);
     if (/^gh[a-z]_/.test(chave)) throw new Error('Esta chave abre todos os seus repositórios. Crie uma "fine-grained", só para o das comandas.');
     if (!CHAVE_VALIDA.test(chave)) throw new Error('Isto não parece uma chave. Ela começa com github_pat_.');
-    const vence = lerValidade(digitadaValidade);
 
     const arquivo = criarArquivo({ buscar, repo, chave });
     try {
@@ -59,7 +56,7 @@ export function criarAcesso({ storage, repo, buscar }) {
       if (e.code === 'sem-acesso') throw new Error(e.status === 401 ? RECUSADA : SEM_ALCANCE);
       throw e;
     }
-    storage.setItem(ACESSO, JSON.stringify({ ...pessoa, chave, vence }));
+    storage.setItem(ACESSO, JSON.stringify({ ...pessoa, chave }));
     guardarCopia(arquivo.estado());
   }
 
@@ -75,25 +72,21 @@ export function criarAcesso({ storage, repo, buscar }) {
       return arquivo;
     },
 
-    async entrar({ nome, papel, chave: digitada, vence }) {
+    async entrar({ nome, papel, chave: digitada }) {
       const v = validarCliente(nome);
       const uid = apelido(v.valor);
       if (!v.ok || !uid) throw new Error('Informe o seu nome.');
       if (!PAPEIS.includes(papel)) throw new Error('Escolha Instrutor ou Caixa.');
-      await adotarChave({ uid, nome: v.valor, papel }, digitada, vence);
+      await adotarChave({ uid, nome: v.valor, papel }, digitada);
     },
 
     // Nome, função e fila ficam: só a chave é outra.
-    async trocarChave({ chave, vence }) {
+    async trocarChave({ chave }) {
       const a = acessoGuardado();
       if (!a) throw new Error('Este aparelho saiu do app. Entre de novo.');
-      await adotarChave({ uid: a.uid, nome: a.nome, papel: a.papel }, chave, vence);
-      storage.removeItem(ADIADO);
+      await adotarChave({ uid: a.uid, nome: a.nome, papel: a.papel }, chave);
     },
 
-    validade: () => acessoGuardado()?.vence ?? null,
-    avisoAdiado: () => storage.getItem(ADIADO) === dataLocal(),
-    adiarAviso: () => storage.setItem(ADIADO, dataLocal()),
     ehDoAcesso: (chave) => chave === ACESSO,
 
     esquecerCopia: () => storage.removeItem(COPIA),
@@ -103,7 +96,6 @@ export function criarAcesso({ storage, repo, buscar }) {
       fechado = true;
       storage.removeItem(ACESSO);
       storage.removeItem(COPIA);
-      storage.removeItem(ADIADO);
     },
   };
 }

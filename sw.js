@@ -1,5 +1,5 @@
 // Abre o app sem sinal. VERSAO e ARQUIVOS são preenchidos na montagem.
-const VERSAO = "e89f7bd94c99";
+const VERSAO = "f76c79bdd91a";
 const ARQUIVOS = [
   "css/app.css",
   "fontes/barlow-400.woff2",
@@ -25,7 +25,6 @@ const ARQUIVOS = [
   "js/tela-entrada.js",
   "js/tela-instrutor.js",
   "js/tela-recepcao.js",
-  "js/validade.js",
   "js/voz.js",
   "manifest.webmanifest"
 ];

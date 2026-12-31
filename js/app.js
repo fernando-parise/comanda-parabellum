@@ -10,7 +10,6 @@ import { REPO } from './config.js';
 import { ITENS } from './itens.js';
 import { cuidarDosParados } from './parados.js';
 import { montarEntrada, montarTroca } from './tela-entrada.js';
-import { avisoDeValidade } from './validade.js';
 
 const raiz = document.getElementById('app');
 const faixa = document.getElementById('acesso');
@@ -23,25 +22,13 @@ function mostrarAcesso(erro) {
   if (trocando) return;
   // Chave cancelada pode ser celular perdido: os nomes não ficam guardados nele.
   if (erro?.status === 401) acesso.esquecerCopia();
-  if (!erro) mostrarValidade();
-  else if (!faixa.querySelector('[role=alert]')) {
-    faixa.replaceChildren(el('div', { class: 'nota alerta', role: 'alert' },
+  if (!erro) faixa.replaceChildren();
+  else if (!faixa.hasChildNodes()) {
+    faixa.append(el('div', { class: 'nota alerta', role: 'alert' },
       el('p', {}, erro.message),
       el('p', {}, 'O que não foi enviado continua guardado neste aparelho.'),
       erro.code !== 'publico' && el('div', { class: 'botoes' }, botao('Trocar a chave', trocarChave, { class: 'acao' }))));
   }
-}
-
-// Avisa alguns dias antes, para a chave não vencer no meio do movimento.
-function mostrarValidade() {
-  const texto = acesso.avisoAdiado() ? null : avisoDeValidade(acesso.validade());
-  if (faixa.dataset.validade === (texto ?? '') && !faixa.querySelector('[role=alert]')) return;
-  faixa.dataset.validade = texto ?? '';
-  faixa.replaceChildren(...(texto ? [el('div', { class: 'nota alerta', role: 'status' },
-    el('p', {}, `${texto} Peça uma nova ao responsável.`),
-    el('div', { class: 'botoes' },
-      botao('Lembrar amanhã', () => { acesso.adiarAviso(); mostrarValidade(); }),
-      botao('Já tenho a nova', trocarChave)))] : []));
 }
 
 let encerrarDentro = () => {};
@@ -91,7 +78,6 @@ function montarDentro(usuario) {
     desmontar();
     banco.encerrar();
   };
-  mostrarValidade();
   cuidarDosParados(parados, {
     storage: localStorage, usuario, saida, aoAssumir: banco.retomar,
     nomeDe: (uid) => arquivo.estado()?.pessoas?.[uid]?.nome,
