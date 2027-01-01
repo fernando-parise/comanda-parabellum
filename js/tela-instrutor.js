@@ -1,12 +1,16 @@
 import { daComanda, icone } from './arte.js';
-import { abertasComNome, abertasParecidas, acharAberta, horaDe, NOME_MAX, ocupadaPor, somarItens, validarCliente, validarQtd } from './dominio.js';
+import { abertasComNome, abertasParecidas, acharAberta, horaDe, NOME_MAX, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { criarBusca } from './busca.js';
+import { ABRINDO_MS, criarCadeados, linhaPresa, notaPresa } from './cadeado.js';
 import { botao, el, ESPERA_MS, plural, quando, trocar, vigiarToques } from './dom.js';
 import { lerFrase } from './fala.js';
 import { listaDeLancados, mudancaDe } from './lancados.js';
 import { criarMontagem, itemNovo, resumo } from './montagem.js';
 import { donoDoRascunho, itensDoRascunho } from './rascunho.js';
 import { criarVoz } from './voz.js';
+
+// Envio que passa disso está esperando, não enviando: a faixa avisa e o círculo para de girar.
+const DEMORA_MS = 3000;
 
 const contarItens = (envios) => envios.reduce((n, e) => n + e.lancamentos.length, 0);
 
@@ -33,6 +37,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   let encerrada = false;
   vigiarToques(raiz);
   const busca = criarBusca(banco);
+  const cadeados = criarCadeados();
   const ehRecepcao = usuario.papel === 'recepcao';
   // A comanda que este aparelho está segurando. Uma nova ainda não existe para os outros.
   let segurando = null;
@@ -48,7 +53,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   // ---------- Lista de comandas ----------
 
   function faixaDeEspera() {
-    const presos = st.fila.filter((e) => e.estado === 'aguardando' && (semSinal() || Date.now() - new Date(e.criadoEm) > 3000));
+    const presos = st.fila.filter((e) => e.estado === 'aguardando' && (semSinal() || Date.now() - new Date(e.criadoEm) >= DEMORA_MS));
     const n = contarItens(presos);
     const dica = st.semAcesso ? '' : ' Mantenha o app aberto até o sinal voltar.';
     return n ? el('p', { class: 'nota alerta' }, `${plural(n, 'item', 'itens')} aguardando envio.${dica}`) : null;
@@ -97,8 +102,9 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     if (!e) return null;
     const naFila = e.ajustando || st.fila.some((x) => x.id === e.id);
     if (naFila && semSinal()) return null;
+    const sinal = Date.now() - e.em < DEMORA_MS ? icone('giro', 'girando') : icone('relogio');
     return el('div', { class: naFila ? 'enviado indo' : 'enviado', role: 'status' },
-      el('b', {}, icone(naFila ? 'relogio' : 'certo'), naFila ? 'Enviando ao caixa' : 'Chegou no caixa'), el('span', {}, e.texto));
+      el('b', {}, naFila ? sinal : icone('certo', 'chegou'), naFila ? 'Enviando ao caixa' : 'Chegou no caixa'), el('span', {}, e.texto));
   }
 
   function listaVazia() {
@@ -135,11 +141,11 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       st.fila.filter((e) => e.estado === 'recusado').map(cartaoRecusado),
       st.abertas.length > 0 && el('h3', { class: 'secao' }, 'Abertas'),
       st.abertas.length > 0 && el('p', { class: 'fraco' }, 'Toque no nome para somar ou apagar.'),
-      st.abertas.map((a) => [a, somarItens(a.lancamentos, st.itens)]).map(([a, totais]) => botao([
+      st.abertas.map((a) => [a, somarItens(a.lancamentos, st.itens), cadeados.de(a)]).map(([a, totais, preso]) => botao([
         el('b', {}, a.cliente), consumoDe(totais),
         // Com muitos itens, o texto ocupa o lugar da figura.
         totais.length < 4 && daComanda(totais, 1.75, 'na-linha'),
-        a.ocupada && el('span', { class: 'fraco' }, `${ocupadaPor(a.ocupada)}.`),
+        preso && linhaPresa('span', 'fraco', preso),
         a.repetida && el('span', { class: 'fraco' }, 'Há outra comanda com este nome.'),
       ], () => abrirComanda(a.comandaId), { class: st.enviado?.comandaId === a.comandaId ? 'linha recente' : 'linha', 'data-id': a.comandaId })),
       listaVazia());
@@ -247,7 +253,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     segurar(aEditar());
     if (ed.enviada) return;
     const aberta = st.abertas.find((a) => a.comandaId === ed.comandaId);
-    const ocupada = !ed.nova && aberta?.ocupada;
+    const preso = !ed.nova && aberta ? cadeados.de(aberta) : null;
     partes.titulo.textContent = ed.nova ? 'Nova comanda' : aberta?.cliente ?? ed.cliente;
     partes.nome.hidden = !ed.nova;
     trocar(partes.ouvido, ed.ouvido && notaDoOuvido(ed.ouvido));
@@ -255,10 +261,8 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     // Quem já disse que é outra pessoa só é avisado de nome igual.
     const buscar = ed.outra ? abertasComNome : abertasParecidas;
     const parecidas = ed.nova ? buscar(ed.cliente, st.abertas) : [];
-    for (const parte of [ed.montagem.teclas, ed.montagem.lista, partes.lancados]) parte.inert = Boolean(ocupada);
-    trocar(partes.aviso, ocupada && el('div', { class: 'nota alerta', role: 'status' },
-      el('p', {}, `${ocupadaPor(ocupada)}.`),
-      el('p', {}, 'Dá para mexer assim que ela for liberada. O que você já escolheu fica guardado.')),
+    for (const parte of [ed.montagem.teclas, ed.montagem.lista, partes.lancados]) parte.inert = Boolean(preso);
+    trocar(partes.aviso, preso && notaPresa(preso, 'Dá para mexer assim que ela for liberada. O que você já escolheu fica guardado.'),
     parecidas.length > 0 && el('div', { class: 'nota alerta' },
       el('p', {}, parecidas.length > 1 ? 'Já tem comanda aberta. É uma destas?' : 'Já tem comanda aberta. É a mesma pessoa?'),
       parecidas.map((a) => botao([
@@ -397,10 +401,11 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     segurar(null);
     const { comandaId } = ed;
     const ajustes = ed.montagem.ajustes(st.abertas.find((a) => a.comandaId === comandaId)?.lancamentos.filter(podeApagar) ?? []);
-    const enviado = { id: ed.envioId, comandaId, texto: `${cliente}: ${resumo(ed.montagem.emOrdem())}`, ajustando: ajustes.length > 0 };
+    const agora = new Date();
+    const enviado = { id: ed.envioId, comandaId, em: agora.getTime(), texto: `${cliente}: ${resumo(ed.montagem.emOrdem())}`, ajustando: ajustes.length > 0 };
     try {
       const envio = {
-        id: ed.envioId, comandaId: ed.comandaId, cliente: ed.nova ? cliente : null, rotulo: cliente, criadoEm: new Date().toISOString(),
+        id: ed.envioId, comandaId: ed.comandaId, cliente: ed.nova ? cliente : null, rotulo: cliente, criadoEm: agora.toISOString(),
         lancamentos: ed.montagem.lancamentos(),
       };
       if (ajustes.length) {
@@ -419,6 +424,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     }
     rascunhos.apagar(ed.envioId);
     st.enviado = enviado;
+    setTimeout(desenhar, DEMORA_MS + 10);
     // O segundo toque de um toque duplo cai onde estava o Enviar: os botões do pé esperam um instante.
     st.travado = true;
     setTimeout(() => { st.travado = false; desenhar(); }, 400);
@@ -570,7 +576,11 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
 
   const encerrar = [
     banco.observarItens((itens) => { st.itens = itens; desenhar(); }, aoFalhar),
-    banco.observarAbertas(({ abertas, doCache }) => { Object.assign(st, { abertas, doCache, carregou: true, semAcesso: st.semAcesso && doCache }); desenhar(); }, aoFalhar),
+    banco.observarAbertas(({ abertas, doCache }) => {
+      Object.assign(st, { abertas, doCache, carregou: true, semAcesso: st.semAcesso && doCache });
+      if (cadeados.acompanhar(abertas, !semSinal())) setTimeout(desenhar, ABRINDO_MS + 10);
+      desenhar();
+    }, aoFalhar),
     saida.observar((fila) => {
       st.fila = fila;
       // Recusado sai da fila ao descartar: sem isto, pareceria que chegou.

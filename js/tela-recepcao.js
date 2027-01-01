@@ -1,6 +1,7 @@
 import { caixinha, daComanda, icone } from './arte.js';
 import { criarBusca } from './busca.js';
-import { horaDe, inicioDoDia, ocupadaPor, somarItens, validarCliente } from './dominio.js';
+import { ABRINDO_MS, criarCadeados, linhaPresa, notaPresa } from './cadeado.js';
+import { horaDe, inicioDoDia, somarItens, validarCliente } from './dominio.js';
 import { botao, el, ESPERA_MS, plural, quando, segurarToqueDuplo, trocar, vigiarToques } from './dom.js';
 import { listaDeLancados, mudancaDe } from './lancados.js';
 import { comEra, criarMontagem, resumo } from './montagem.js';
@@ -42,6 +43,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
   const lista = el('div', { class: 'comandas' });
   const vazio = el('p', { class: 'vazio' });
   const busca = criarBusca(banco);
+  const cadeados = criarCadeados();
   const alto = el('div', { class: 'alto' }, barra, busca.no);
   const corpo = el('div', { class: 'corpo' }, avisos, lista, vazio);
   const mesa = el('div', { class: 'mesa' }, corpo);
@@ -237,6 +239,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
   function montarAberta(cartao, a) {
     const novo = temNovo(a);
     const rascunho = rascunhoDe(a.comandaId);
+    const preso = cadeados.de(a);
     cartao.setAttribute('aria-label', a.cliente);
     cartao.classList.add('abre');
     const escolhida = st.ampliada?.comandaId === a.comandaId;
@@ -247,7 +250,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     trocar(cartao,
       el('h3', {}, botao(a.cliente, () => ampliar(a.comandaId), { class: 'abrir', 'aria-label': `Abrir comanda de ${a.cliente}` })),
       el('p', { class: 'fraco' }, novo && [el('span', { class: 'selo' }, 'Item novo'), ' '], `último item ${quando(a.ultimoEm, agora())}`),
-      a.ocupada && el('p', { class: 'nota alerta' }, `${ocupadaPor(a.ocupada)}.`),
+      preso && linhaPresa('p', 'nota alerta', preso),
       recadosDaComanda(a),
       rascunho && el('p', { class: 'nota alerta' }, `${plural(quantosNoRascunho(rascunho), 'item mudado não foi salvo', 'itens mudados não foram salvos')}.`),
       totais(a.lancamentos),
@@ -404,7 +407,8 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     partes.nome.textContent = a.cliente;
     partes.hora.textContent = `último item ${quando(a.ultimoEm, agora())}`;
     // Com uma pergunta aberta, só ela responde.
-    const parada = Boolean(c || corrigindo || a.ocupada);
+    const preso = cadeados.de(a);
+    const parada = Boolean(c || corrigindo || preso);
     for (const parte of [partes.incluir, partes.lancados, partes.resto]) parte.inert = parada;
     for (const parte of [partes.incluir, partes.resto]) parte.hidden = parada;
     partes.lancados.hidden = Boolean(c || corrigindo);
@@ -417,8 +421,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     } else {
       trocar(partes.conta,
         semConexao() && el('p', { class: 'nota alerta' }, 'Sem conexão. Dá para incluir itens, mas não para cobrar, baixar nem apagar.'),
-        a.ocupada && el('div', { class: 'nota alerta', role: 'status' },
-          el('p', {}, `${ocupadaPor(a.ocupada)}.`), el('p', {}, 'Dá para cobrar assim que ela for liberada.')),
+        preso && notaPresa(preso, 'Dá para cobrar assim que ela for liberada.'),
         !c && recadosDaComanda(a),
         c && totais(c.lancamentos, true));
     }
@@ -561,6 +564,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     banco.observarAbertas(({ abertas, doCache }) => agir(() => {
       anotarNovos(abertas, doCache);
       Object.assign(st, { abertas, doCache, semAcesso: st.semAcesso && doCache });
+      if (cadeados.acompanhar(abertas, !semConexao())) setTimeout(desenhar, ABRINDO_MS + 10);
     }), aoFalhar),
     saida.observar((fila) => agir(() => { st.fila = fila; })),
   ];
