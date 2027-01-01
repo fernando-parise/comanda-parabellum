@@ -183,7 +183,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   function montarEdicao() {
     const { ed } = st;
     const partes = {
-      titulo: el('h2'), ouvido: el('div'), pergunta: el('h3', { class: 'secao' }), teclas: el('div', { class: 'teclas' }), aviso: el('div'), itens: el('div', { class: 'corpo-itens' }),
+      titulo: el('h2'), ouvido: el('div'), pergunta: el('h3', { class: 'secao' }), teclas: el('div', { class: 'teclas' }), aviso: el('div'), tituloDaComanda: el('h3'), itens: el('div', { class: 'montando' }),
       lancados: el('div'), erro: el('p', { role: 'alert' }), enviar: botao('', enviar),
       nome: el('label', {}, 'Nome do cliente', el('input', {
         maxlength: 60, autocomplete: 'off', autocapitalize: 'words', value: ed.nova ? ed.cliente : '',
@@ -224,6 +224,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
         el('b', {}, `Somar em ${a.cliente}`), ' ', el('span', { class: 'consumo' }, resumo(somarItens(a.lancamentos, st.itens))),
       ], () => usarAberta(a.comandaId), { class: 'linha', 'data-id': a.comandaId }))));
 
+    partes.tituloDaComanda.textContent = ed.nova && ed.cliente.trim() ? `Comanda de ${ed.cliente.trim()}` : 'Nesta comanda, agora';
     partes.pergunta.textContent = ed.nova ? 'O que foi usado' : 'O que mais foi usado?';
     trocar(partes.teclas, st.itens.filter((i) => i.ativo).map((i) => {
       const escolhido = ed.itens.get(i.id);
@@ -368,6 +369,10 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     if (!ed.itens.has(id)) ed.itens.set(id, itemNovo(st.itens.find((i) => i.id === id)));
     ed.erro = '';
     abrirQuantidade(id);
+    // Em tela baixa, rola só o bastante para ver também o item escolhido antes deste.
+    const aberto = ed.partes.itens.querySelector('.item');
+    aberto.nextElementSibling?.scrollIntoView({ block: 'nearest' });
+    aberto.scrollIntoView({ block: 'nearest' });
   }
 
   function tirarItem(id) {
@@ -382,15 +387,22 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     desenharEdicao();
   }
 
-  // Uma quantidade por vez, para a tela não crescer: as outras ficam escritas nos botões.
+  // A comanda vai aparecendo aqui, do último item escolhido para o primeiro. Só um fica aberto por vez, para a tela não crescer.
+  function linhaEscolhida(id, item) {
+    const falta = !validarQtd(item.qtd);
+    return botao([el('b', {}, item.nome), ' ', el('span', {}, falta ? 'falta a quantidade' : quantos(item)), ' ', el('span', { class: 'mudar' }, 'Mudar')],
+      () => tocarItem(id), { class: falta ? 'escolhida falta' : 'escolhida' });
+  }
+
   function desenharItens() {
     const { ed } = st;
-    const id = ed.ativo;
-    const item = ed.itens.get(id);
-    if (!item) {
-      ed.partes.itens.replaceChildren();
-      return;
-    }
+    const linhas = [...ed.itens].reverse().map(([id, item]) => (id === ed.ativo ? itemAberto(id, item) : linhaEscolhida(id, item)));
+    ed.partes.itens.replaceChildren(...(linhas.length
+      ? [el('div', { class: 'topo' }, ed.partes.tituloDaComanda, el('span', { class: 'fraco' }, 'Falta enviar')), ...linhas]
+      : []));
+  }
+
+  function itemAberto(id, item) {
     const campo = el('input', {
       inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': `Quantidade de ${item.nome}`, value: Number.isNaN(item.qtd) ? '' : item.qtd ?? '',
       aoDigitar: () => {
@@ -408,13 +420,12 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       campo.value = item.qtd;
       desenharEdicao();
     };
-    ed.partes.itens.replaceChildren(el('div', { class: 'item' },
+    return el('div', { class: 'item' },
       el('b', {}, item.nome),
       botao('−', somar(-1), { 'aria-label': `Menos ${item.nome}` }), campo, botao('+', somar(1), { 'aria-label': `Mais ${item.nome}` }),
-      ATALHOS[item.tipo] && el('div', { class: 'mais' }, ATALHOS[item.tipo].map((n) => botao(
-        n === CAIXA ? `Caixa ${n}` : `+${n}`, somar(n), { 'aria-label': `${item.nome}: mais ${n}` },
-      ))),
-      el('div', { class: 'botoes' }, botao(`Tirar ${item.nome}`, () => tirarItem(id), { class: 'texto' }))));
+      el('div', { class: 'mais' },
+        (ATALHOS[item.tipo] ?? []).map((n) => botao(n === CAIXA ? `Caixa ${n}` : `+${n}`, somar(n), { 'aria-label': `${item.nome}: mais ${n}` })),
+        botao('Tirar', () => tirarItem(id), { class: 'texto', 'aria-label': `Tirar ${item.nome}` })));
   }
 
   function enviar() {
