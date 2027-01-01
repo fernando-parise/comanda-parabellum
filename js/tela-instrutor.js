@@ -1,6 +1,7 @@
 import { abertasComNome, abertasParecidas, acharAberta, horaDe, NOME_MAX, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { lerFrase } from './fala.js';
+import { listaDeLancados } from './lancados.js';
 import { criarMontagem, itemNovo, resumo } from './montagem.js';
 import { donoDoRascunho, itensDoRascunho } from './rascunho.js';
 import { criarVoz } from './voz.js';
@@ -138,7 +139,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   function abrirEdicao(dados) {
     sairDaLista();
     const { itens, ativo, ...resto } = dados;
-    const ed = { outra: false, erro: '', ouvido: null, partes: null, enviada: false, ...resto };
+    const ed = { outra: false, erro: '', ouvido: null, partes: null, enviada: false, soma: null, ...resto };
     ed.montagem = criarMontagem({
       catalogo: () => st.itens,
       novoId: banco.novoId,
@@ -229,7 +230,13 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       el('h3', { class: 'secao' }, 'Já lançado'),
       el('p', { class: 'fraco' }, 'Lançou errado? Apague aqui.'),
       semSinal() && el('p', { class: 'fraco' }, 'Sem sinal, só dá para apagar item que ainda não foi enviado.'),
-      ...aberta.lancamentos.map(linhaLancada),
+      listaDeLancados(aberta.lancamentos, {
+        aberto: ed.soma,
+        aoAbrir: (itemId) => { ed.soma = itemId; confirmar(null); },
+        detalhe: (l) => `${l.autorNome} ${quando(horaDe(l))} · ${l.recebidoEm ? 'enviado' : 'aguardando envio'}`,
+        podeApagar,
+        acoes: acoesDoLancamento,
+      }),
       apagarTudo(aberta),
     ]);
     partes.erro.textContent = ed.erro;
@@ -271,16 +278,9 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   const podeApagar = (l) => ehRecepcao || l.autorUid === usuario.uid;
   const presoSemSinal = (l) => Boolean(l.recebidoEm) && semSinal();
 
-  function linhaLancada(l) {
-    const semAcao = presoSemSinal(l);
-    const acoes = st.confirmando === l.id
-      ? [botao('Não', () => confirmar(null)), botao('Apagar mesmo', () => cancelar(l), { class: 'apagar mesmo', disabled: cedo() || semAcao })]
-      : botao('Apagar', () => confirmar(l.id), { class: 'apagar', disabled: semAcao });
-    return el('div', { class: 'lancado', 'data-id': l.id },
-      el('span', {}, `${l.itemNome} ${l.qtd} `,
-        el('span', { class: 'fraco' }, `${l.autorNome} ${quando(horaDe(l))} · ${l.recebidoEm ? 'enviado' : 'aguardando envio'}`)),
-      podeApagar(l) && el('span', { class: 'botoes' }, acoes));
-  }
+  const acoesDoLancamento = (l) => (st.confirmando === l.id
+    ? [botao('Não', () => confirmar(null)), botao('Apagar mesmo', () => cancelar(l), { class: 'apagar mesmo', disabled: cedo() || presoSemSinal(l) })]
+    : botao('Apagar', () => confirmar(l.id), { class: 'apagar', disabled: presoSemSinal(l) }));
 
   function cancelar(l) {
     st.confirmando = null;

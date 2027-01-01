@@ -1,5 +1,6 @@
 import { horaDe, inicioDoDia, somarItens, validarCliente } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
+import { listaDeLancados } from './lancados.js';
 import { criarMontagem, quantos, resumo } from './montagem.js';
 import { avisoDeSaida, ESPERA_MS } from './tela-instrutor.js';
 
@@ -188,14 +189,14 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     return { form, campo };
   }
 
-  function linhaDeLancamento(l) {
+  function detalheDoLancamento(l) {
     const outroDia = l.recebidoEm && l.criadoEm.toDateString() !== l.recebidoEm.toDateString();
-    return el('li', { class: 'lancado', 'data-id': l.id },
-      el('span', {}, `${l.itemNome} ${l.qtd} `, el('span', { class: 'fraco' }, `${l.autorNome} ${quando(horaDe(l), agora())}${outroDia ? `, lançado em ${quando(l.criadoEm, l.recebidoEm)}` : ''}${l.recebidoEm ? '' : ' · aguardando envio'}`)),
-      el('span', { class: 'botoes' }, st.cancelando === l.id
-        ? [botao('Não', () => agir(() => { st.cancelando = null; })), botao('Apagar mesmo', () => cancelar(l), { class: 'apagar mesmo', disabled: cedo() || semConexao() })]
-        : botao('Apagar', () => pedirConfirmacao(() => { st.cancelando = l.id; }), { class: 'apagar', disabled: semConexao() })));
+    return `${l.autorNome} ${quando(horaDe(l), agora())}${outroDia ? `, lançado em ${quando(l.criadoEm, l.recebidoEm)}` : ''}${l.recebidoEm ? '' : ' · aguardando envio'}`;
   }
+
+  const acoesDoLancamento = (l) => (st.cancelando === l.id
+    ? [botao('Não', () => agir(() => { st.cancelando = null; })), botao('Apagar mesmo', () => cancelar(l), { class: 'apagar mesmo', disabled: cedo() || semConexao() })]
+    : botao('Apagar', () => pedirConfirmacao(() => { st.cancelando = l.id; }), { class: 'apagar', disabled: semConexao() }));
 
   const perguntaAberta = (a) => (st.confirmando?.comandaId === a.comandaId ? st.confirmando : null);
   const temNovo = (a) => a.lancamentos.some((l) => st.vistos.get(l.id) > agora().getTime() - DESTAQUE_MS);
@@ -243,7 +244,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     const dialogo = el('dialog', { class: 'comanda ampliada' },
       el('div', { class: 'cabeca' }, partes.nome, partes.hora, botao('Fechar', () => dialogo.close())),
       el('div', { class: 'miolo' }, partes.conta, partes.incluir, partes.lancados));
-    st.ampliada = { comandaId, cliente: a.cliente, dialogo, partes, erro: '', incluido: '', apagando: false };
+    st.ampliada = { comandaId, cliente: a.cliente, dialogo, partes, erro: '', incluido: '', apagando: false, soma: null };
     montarInclusao();
 
     // O segundo toque de um toque duplo no cartão cairia num botão daqui.
@@ -340,7 +341,12 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
         c ? perguntaDaComanda(a, c) : botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: montagem.itens.size ? 'cobrar' : 'acao cobrar', disabled: semConexao() }));
     }
     trocar(partes.lancados,
-      el('h3', {}, 'Já lançado'), el('ul', {}, a.lancamentos.map(linhaDeLancamento)),
+      el('h3', {}, 'Já lançado'), listaDeLancados(a.lancamentos, {
+        aberto: ampliada.soma,
+        aoAbrir: (itemId) => agir(() => { ampliada.soma = itemId; st.cancelando = null; }),
+        detalhe: detalheDoLancamento,
+        acoes: acoesDoLancamento,
+      }),
       el('div', { class: 'botoes' },
         botao('Corrigir nome', () => agir(() => { st.corrigindo = { comandaId: a.comandaId, ...formularioDeNome(a) }; }), { class: 'texto' }),
         botao('Apagar comanda', () => confirmarComanda(a.comandaId, 'apagar'), { class: 'apagar', disabled: semConexao() })));

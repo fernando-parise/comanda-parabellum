@@ -131,7 +131,10 @@ textarea{min-height:92px;resize:vertical}
 .incluir .teclas button[aria-pressed=false]{background:var(--suave);border-color:var(--linha)}
 .selo{background:var(--texto);color:var(--azul-escuro);border-radius:99px;padding:2px 10px;font-size:14px;font-weight:600}
 .pergunta{font-size:18px;font-weight:600}
-.comanda ul{list-style:none;margin:6px 0 0;padding:0}
+.lancamentos,.lancamentos ul{list-style:none;margin:0;padding:0}
+.partes{flex:1 0 100%;padding:8px 0 4px 12px;border-left:3px solid var(--linha)}
+.partes ul{margin-top:6px}
+.partes .lancado{min-height:48px}
 .comanda .nota{background:var(--fundo)}
 .topo{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
 .totais{display:flex;flex-wrap:wrap;gap:6px 24px}
