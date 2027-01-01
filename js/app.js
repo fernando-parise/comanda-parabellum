@@ -6,6 +6,7 @@ import { montarInstrutor } from './tela-instrutor.js';
 import { montarRecepcao } from './tela-recepcao.js';
 import { criarAcesso } from './acesso.js';
 import { criarBanco } from './banco.js';
+import { criarEdicoes } from './edicoes.js';
 import { REPO } from './config.js';
 import { ITENS } from './itens.js';
 import { cuidarDosParados } from './parados.js';
@@ -46,7 +47,12 @@ function montarDentro(usuario) {
   const saida = criarSaida(localStorage, usuario.uid);
   const rascunhos = criarRascunhos(localStorage, usuario.uid);
   const arquivo = acesso.abrirArquivo();
-  const banco = criarBanco({ arquivo, usuario, saida, itens: ITENS, aoMudarAcesso: mostrarAcesso });
+  // Recarregou com uma comanda aberta: a marca deixada antes é desta mesma aba e pode sair.
+  const aparelho = crypto.randomUUID();
+  const edicoes = criarEdicoes({ aparelho, anterior: sessionStorage.getItem('comanda:aba'), usuario });
+  sessionStorage.setItem('comanda:aba', aparelho);
+  const banco = criarBanco({ arquivo, usuario, saida, itens: ITENS, aoMudarAcesso: mostrarAcesso, edicoes });
+  for (const evento of ['pointerdown', 'keydown', 'input']) window.addEventListener(evento, banco.tocar, true);
   window.addEventListener('online', banco.consultar);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) banco.consultar(); });
   // Saiu em outra aba: esta também não pode continuar com os nomes na tela.

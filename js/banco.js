@@ -1,5 +1,6 @@
 // Mesma interface do banco do Firebase, para as telas não saberem a diferença.
-import { montarAbertas, montarCobrancas, SEM_NOME, validarCliente, validarQtd } from './dominio.js';
+import { montarAbertas, montarCobrancas, ocupadaPor, SEM_NOME, validarCliente, validarQtd } from './dominio.js';
+import { criarEdicoes } from './edicoes.js';
 
 const MOTIVO_RECUSA = 'O envio não foi aceito. Tente de novo; se continuar, avise o responsável.';
 const JA_COBRADO = 'Este item já foi cobrado e não foi apagado. Avise o caixa.';
@@ -29,7 +30,7 @@ const paraTela = ([id, l]) => ({
   ...l, id, criadoEm: data(l.criadoEm), recebidoEm: data(l.recebidoEm), cobradoEm: data(l.cobradoEm), canceladoEm: data(l.canceladoEm),
 });
 
-export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMudarAcesso = () => {} }) {
+export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMudarAcesso = () => {}, edicoes = criarEdicoes({ aparelho: crypto.randomUUID(), usuario }) }) {
   const ehRecepcao = usuario.papel === 'recepcao';
   const emCurso = new Map();
   const telas = new Set();
@@ -42,7 +43,7 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
   const agora = () => new Date().toISOString();
   // Envio que outra pessoa deixou neste aparelho sobe com o nome de quem lançou.
   const autorDe = ({ autor }) => (typeof autor?.uid === 'string' && typeof autor.nome === 'string' ? autor : usuario);
-  const mudar = (mudanca) => arquivo.mudar((estado) => { mudanca(estado); podar(estado); });
+  const mudar = (mudanca) => arquivo.mudar((estado) => { mudanca(estado); podar(estado); edicoes.gravar(estado); }).then(edicoes.gravou);
   const buscarEnvio = (id) => saida.listar().find((e) => e.id === id);
   const lancamento = (envio, l, recebidoEm) => ({
     comandaId: envio.comandaId, itemId: l.itemId, itemNome: l.itemNome, qtd: l.qtd,
@@ -66,7 +67,22 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
     return { nomes, lancamentos: lista.filter((l) => !cancelando.has(l.id)) };
   }
 
-  const avisarTelas = () => telas.forEach((t) => t.emitir());
+  let bloqueadas = '[]';
+  const verBloqueadas = () => JSON.stringify(edicoes.bloqueios(arquivo.estado()));
+  const avisarTelas = () => {
+    bloqueadas = verBloqueadas();
+    telas.forEach((t) => t.emitir());
+  };
+
+  // Falhou, fica para a próxima consulta. A espera curta deixa a marca sair na mesma gravação dos itens.
+  let acertando = null;
+  function acertarEdicoes() {
+    acertando ??= new Promise((r) => { setTimeout(r, 50); })
+      .then(() => edicoes.faltaGravar(arquivo.estado()) && mudar(() => {}))
+      .catch(() => {})
+      .then(() => { acertando = null; });
+  }
+
   function avisarErro(e) {
     // 401 pode ser celular perdido com a chave cancelada: os nomes saem da tela.
     const recusada = e.status === 401;
@@ -148,13 +164,17 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
       await arquivo.ler();
       falhas = 0;
       if (!travado) aoMudarAcesso(null);
-      if (!encerrado) retomar();
+      if (!encerrado) {
+        retomar();
+        edicoes.renovar();
+        if (edicoes.faltaGravar(arquivo.estado())) acertarEdicoes();
+      }
     } catch (e) {
       falhas += 1;
       if (e.code === 'sem-acesso' || e.code === 'falha') avisarErro(e);
     }
     if (encerrado) return;
-    if (antes !== (falhas >= FALHAS_ATE_AVISAR)) avisarTelas();
+    if (antes !== (falhas >= FALHAS_ATE_AVISAR) || bloqueadas !== verBloqueadas()) avisarTelas();
     clearTimeout(relogio);
     relogio = setTimeout(consultar, ritmo);
   }
@@ -166,6 +186,8 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
     return mudar((estado) => {
       const alvos = ids.map((id) => pegar(estado.lancamentos, id));
       if (!alvos.length || !alvos.every((l) => l && serve(l))) throw mudou();
+      const preso = alvos.map((l) => edicoes.bloqueio(estado, l.comandaId)).find(Boolean);
+      if (preso) throw erroCom('ocupada', `${ocupadaPor(preso)}. Espere terminar.`);
       alvos.forEach(mudanca);
     });
   }
@@ -181,13 +203,28 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
 
     observarAbertas: (cb, erro) => observar(() => {
       const { nomes, lancamentos } = ver();
-      cb({ abertas: montarAbertas(lancamentos, nomes), doCache: falhas >= FALHAS_ATE_AVISAR });
+      const abertas = montarAbertas(lancamentos, nomes).map((a) => ({ ...a, ocupada: edicoes.bloqueio(arquivo.estado(), a.comandaId) }));
+      cb({ abertas, doCache: falhas >= FALHAS_ATE_AVISAR });
     }, erro),
 
     observarCobradas: (desde, cb, erro) => observar(() => {
       const { nomes, lancamentos } = ver();
       cb(montarCobrancas(lancamentos.filter((l) => l.cobradoEm >= desde)).map((c) => ({ ...c, cliente: nomes[c.comandaId] ?? SEM_NOME })));
     }, erro),
+
+    // Marca a comanda como aberta neste aparelho, para o outro lado esperar.
+    ocupar(comandaId) {
+      edicoes.pegar(comandaId);
+      acertarEdicoes();
+    },
+    soltar(comandaId) {
+      edicoes.soltar(comandaId);
+      acertarEdicoes();
+    },
+    tocar() {
+      edicoes.tocar();
+      if (edicoes.faltaGravar(arquivo.estado())) acertarEdicoes();
+    },
 
     enviar(envio) {
       if (!emCurso.has(envio.id)) saida.guardar({ autor: { uid: usuario.uid, nome: usuario.nome }, ...envio });
@@ -244,6 +281,8 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
 
     encerrar() {
       encerrado = true;
+      edicoes.soltarTudo();
+      acertarEdicoes();
       clearTimeout(relogio);
       telas.clear();
       parar.forEach((f) => f());

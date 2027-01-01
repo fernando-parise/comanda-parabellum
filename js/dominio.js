@@ -28,6 +28,9 @@ export function qtdInicial(tipo) {
   return tipo === 'alvo' ? 1 : 10;
 }
 
+// Quem está com a comanda aberta agora, para o outro lado saber por que espera.
+export const ocupadaPor = ({ nome, papel }) => (papel === 'recepcao' ? `Aberta no caixa por ${nome}` : `${nome} está editando esta comanda`);
+
 export function somarItens(lancamentos, itens) {
   const catalogo = new Map(itens.map((i) => [i.id, i]));
   const somas = new Map();

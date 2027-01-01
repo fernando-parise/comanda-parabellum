@@ -1,4 +1,4 @@
-import { horaDe, inicioDoDia, somarItens, validarCliente } from './dominio.js';
+import { horaDe, inicioDoDia, ocupadaPor, somarItens, validarCliente } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { listaDeLancados } from './lancados.js';
 import { criarMontagem, quantos, resumo } from './montagem.js';
@@ -97,6 +97,10 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
       fecharAmpliada();
     }
     if (!st.confirmando || c.gravando) return;
+    if (st.abertas.find((a) => a.comandaId === c.comandaId)?.ocupada) {
+      st.confirmando = null;
+      return;
+    }
     const atuais = new Set(st.abertas.find((a) => a.comandaId === c.comandaId)?.lancamentos.map((l) => l.id));
     if (c.lancamentos.every((l) => atuais.has(l.id))) return;
     st.recados.set(c.comandaId, MUDOU);
@@ -225,10 +229,11 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
         el('h3', {}, botao(a.cliente, () => ampliar(a.comandaId), { class: 'abrir', 'aria-label': `Abrir comanda de ${a.cliente}` })),
         novo && el('span', { class: 'selo' }, 'Item novo')),
       el('p', { class: 'fraco' }, `último item ${quando(a.ultimoEm, agora())}`),
+      a.ocupada && el('p', { class: 'nota alerta' }, `${ocupadaPor(a.ocupada)}.`),
       recadosDaComanda(a),
       rascunho && el('p', { class: 'nota alerta' }, `${plural(rascunho.itens.length, 'item escolhido não foi incluído', 'itens escolhidos não foram incluídos')}.`),
       totais(a.lancamentos),
-      botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: 'acao cobrar', disabled: semConexao() }));
+      botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: 'acao cobrar', disabled: semConexao() || Boolean(a.ocupada) }));
   }
 
   // ---------- Comanda ampliada ----------
@@ -259,12 +264,14 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     });
     raiz.append(dialogo);
     dialogo.showModal();
+    banco.ocupar?.(comandaId);
     desenhar();
   }
 
   function fecharAmpliada() {
-    const { dialogo } = st.ampliada;
+    const { dialogo, comandaId } = st.ampliada;
     st.ampliada = null;
+    banco.soltar?.(comandaId);
     largarPergunta();
     Object.assign(st, { cancelando: null, corrigindo: null });
     dialogo.close();
@@ -325,8 +332,8 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     partes.nome.textContent = a.cliente;
     partes.hora.textContent = `último item ${quando(a.ultimoEm, agora())}`;
     // Com uma pergunta aberta, só ela responde.
-    partes.incluir.inert = Boolean(c || corrigindo);
-    partes.lancados.inert = Boolean(c || corrigindo);
+    partes.incluir.inert = Boolean(c || corrigindo || a.ocupada);
+    partes.lancados.inert = Boolean(c || corrigindo || a.ocupada);
 
     if (corrigindo) {
       if (!partes.conta.contains(corrigindo.form)) {
@@ -336,9 +343,11 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     } else {
       trocar(partes.conta,
         semConexao() && el('p', { class: 'nota alerta' }, 'Sem conexão. Dá para incluir itens, mas não para cobrar nem apagar.'),
+        a.ocupada && el('div', { class: 'nota alerta', role: 'status' },
+          el('p', {}, `${ocupadaPor(a.ocupada)}.`), el('p', {}, 'Dá para cobrar assim que ela for liberada.')),
         !c && recadosDaComanda(a),
         totais(c ? c.lancamentos : a.lancamentos),
-        c ? perguntaDaComanda(a, c) : botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: montagem.itens.size ? 'cobrar' : 'acao cobrar', disabled: semConexao() }));
+        c ? perguntaDaComanda(a, c) : botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: montagem.itens.size ? 'cobrar' : 'acao cobrar', disabled: semConexao() || Boolean(a.ocupada) }));
     }
     trocar(partes.lancados,
       el('h3', {}, 'Já lançado'), listaDeLancados(a.lancamentos, {
@@ -477,7 +486,10 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
 
   return () => {
     encerrada = true;
-    st.ampliada?.dialogo.remove();
+    if (st.ampliada) {
+      st.ampliada.dialogo.remove();
+      banco.soltar?.(st.ampliada.comandaId);
+    }
     encerrar.forEach((f) => f());
     encerrarDia();
     clearInterval(relogio);

@@ -125,7 +125,7 @@ textarea{min-height:92px;resize:vertical}
 .cabeca h2{font-size:28px;flex:1}
 .miolo{overflow-y:auto;overscroll-behavior:contain;padding:16px;display:grid;gap:20px}
 .miolo section{display:grid;gap:10px;align-content:start}
-.miolo [inert]{opacity:.4}
+[inert]{opacity:.4}
 .incluir>div:empty,.fim:not(:has(:not([hidden]):not(:empty))){display:none}
 .incluir .fim{position:sticky;bottom:-16px;padding:8px 0 16px;background:var(--cartao);display:grid;gap:8px}
 .incluir .teclas button[aria-pressed=false]{background:var(--suave);border-color:var(--linha)}
