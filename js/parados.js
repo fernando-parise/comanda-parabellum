@@ -1,7 +1,6 @@
 // Itens que ficaram neste aparelho sem subir, lançados por quem entrou com outro nome.
-import { botao, el, plural, quando } from './dom.js';
+import { botao, el, ESPERA_MS, plural, quando } from './dom.js';
 import { criarSaida } from './saida.js';
-import { ESPERA_MS } from './tela-instrutor.js';
 
 const PREFIXO = 'comanda:saida:';
 const vivos = (envio) => envio.lancamentos.filter((l) => !l.cancelado);

@@ -1,6 +1,6 @@
 import { abertasComNome, abertasParecidas, acharAberta, horaDe, NOME_MAX, ocupadaPor, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { criarBusca } from './busca.js';
-import { botao, el, plural, quando, trocar } from './dom.js';
+import { botao, el, ESPERA_MS, plural, quando, trocar, vigiarToques } from './dom.js';
 import { lerFrase } from './fala.js';
 import { listaDeLancados, mudancaDe } from './lancados.js';
 import { criarMontagem, itemNovo, resumo } from './montagem.js';
@@ -8,8 +8,6 @@ import { donoDoRascunho, itensDoRascunho } from './rascunho.js';
 import { criarVoz } from './voz.js';
 
 const contarItens = (envios) => envios.reduce((n, e) => n + e.lancamentos.length, 0);
-// Espera antes de aceitar a confirmação, para um clique duplo não confirmar o que ninguém leu.
-export const ESPERA_MS = 500;
 
 function perdaAoSair(rascunhos) {
   if (rascunhos.length === 1) return `Os itens de ${donoDoRascunho(rascunhos[0])} não foram enviados. Se sair agora, eles serão apagados deste aparelho.`;
@@ -32,6 +30,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     aviso: '', confirmando: null, paraApagar: new Set(), ed: null, voz: null, travado: false, prontoEm: 0, lista: null, enviado: null, semAcesso: false,
   };
   let encerrada = false;
+  vigiarToques(raiz);
   const busca = criarBusca(banco);
   const ehRecepcao = usuario.papel === 'recepcao';
   // A comanda que este aparelho está segurando. Uma nova ainda não existe para os outros.
@@ -84,6 +83,13 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     desenhar();
   }
 
+  // O calibre também é número: a quantidade vai em destaque para os dois não se confundirem.
+  const consumoDe = (a) => el('span', { class: 'consumo' },
+    somarItens(a.lancamentos, st.itens).map((i, n) => [
+      n > 0 && el('span', { class: 'separa' }, ' · '),
+      el('span', { class: 'par' }, `${i.nome} `, el('strong', {}, String(i.qtd))),
+    ]));
+
   // Só diz que chegou quando o envio saiu da fila, que é quando o servidor confirmou.
   function avisoDeEnvio() {
     const e = st.enviado;
@@ -129,7 +135,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       st.abertas.length > 0 && el('h3', { class: 'secao' }, 'Abertas'),
       st.abertas.length > 0 && el('p', { class: 'fraco' }, 'Toque no nome para somar ou apagar.'),
       st.abertas.map((a) => botao([
-        el('b', {}, a.cliente), el('span', { class: 'consumo' }, resumo(somarItens(a.lancamentos, st.itens))),
+        el('b', {}, a.cliente), consumoDe(a),
         a.ocupada && el('span', { class: 'fraco' }, `${ocupadaPor(a.ocupada)}.`),
         a.repetida && el('span', { class: 'fraco' }, 'Há outra comanda com este nome.'),
       ], () => abrirComanda(a.comandaId), { class: st.enviado?.comandaId === a.comandaId ? 'linha recente' : 'linha', 'data-id': a.comandaId })),
@@ -211,8 +217,8 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     const partes = {
       titulo: el('h2'), ouvido: el('div'), pergunta: el('h3', { class: 'secao' }), aviso: el('div'),
       lancados: el('div'), erro: el('p', { role: 'alert' }), enviar: botao('', enviar),
-      nome: el('label', {}, 'Nome do cliente', el('input', {
-        maxlength: 60, autocomplete: 'off', autocapitalize: 'words', value: ed.nova ? ed.cliente : '',
+      nome: el('label', { class: 'nome' }, el('span', { class: 'oculto' }, 'Nome do cliente'), el('input', {
+        maxlength: 60, autocomplete: 'off', autocapitalize: 'words', placeholder: 'Nome do cliente', value: ed.nova ? ed.cliente : '',
         aoDigitar: (e) => { ed.cliente = e.target.value; ed.erro = ''; desenharEdicao(); },
       })),
     };
@@ -252,7 +258,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     parecidas.length > 0 && el('div', { class: 'nota alerta' },
       el('p', {}, parecidas.length > 1 ? 'Já tem comanda aberta. É uma destas?' : 'Já tem comanda aberta. É a mesma pessoa?'),
       parecidas.map((a) => botao([
-        el('b', {}, `Somar em ${a.cliente}`), ' ', el('span', { class: 'consumo' }, resumo(somarItens(a.lancamentos, st.itens))),
+        el('b', {}, `Somar em ${a.cliente}`), ' ', consumoDe(a),
       ], () => usarAberta(a.comandaId), { class: 'linha', 'data-id': a.comandaId }))));
 
     partes.pergunta.textContent = ed.nova ? 'O que foi usado' : 'O que mais foi usado?';

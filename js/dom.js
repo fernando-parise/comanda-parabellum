@@ -36,6 +36,32 @@ export function trocar(alvo, ...filhos) {
   lugar?.focus({ preventScroll: true });
 }
 
+// Espera antes de aceitar a confirmação, para um clique duplo não confirmar o que ninguém leu.
+export const ESPERA_MS = 500;
+// Distância, em pixels, em que dois toques seguidos contam como o mesmo lugar.
+const MESMO_LUGAR = 24;
+let ultimo = { x: 0, y: 0 };
+let segurado = { x: 0, y: 0, ate: 0 };
+
+// A tela mudou debaixo do dedo: o segundo toque de um toque duplo cairia em outro botão.
+export const segurarToqueDuplo = () => { segurado = { ...ultimo, ate: Date.now() + ESPERA_MS }; };
+
+function barrarSegundoToque(e) {
+  // Sem "detail" o clique veio do teclado.
+  if (!e.detail) return;
+  if (Date.now() < segurado.ate && Math.hypot(e.clientX - segurado.x, e.clientY - segurado.y) < MESMO_LUGAR) {
+    e.preventDefault();
+    e.stopPropagation();
+  } else if (e.type === 'click') {
+    // Tocou em outro lugar: o que vier depois já não é o segundo toque do mesmo.
+    segurado.ate = 0;
+    ultimo = { x: e.clientX, y: e.clientY };
+  }
+}
+export function vigiarToques(area) {
+  for (const tipo of ['mousedown', 'click']) area.addEventListener(tipo, barrarSegundoToque, true);
+}
+
 const doisDigitos = (n) => String(n).padStart(2, '0');
 export const hora = (d) => `${doisDigitos(d.getHours())}:${doisDigitos(d.getMinutes())}`;
 export function quando(d, agora = new Date()) {

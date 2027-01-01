@@ -1,9 +1,9 @@
 import { criarBusca } from './busca.js';
 import { horaDe, inicioDoDia, ocupadaPor, somarItens, validarCliente } from './dominio.js';
-import { botao, el, plural, quando, trocar } from './dom.js';
+import { botao, el, ESPERA_MS, plural, quando, segurarToqueDuplo, trocar, vigiarToques } from './dom.js';
 import { listaDeLancados, mudancaDe } from './lancados.js';
 import { comEra, criarMontagem, resumo } from './montagem.js';
-import { avisoDeSaida, ESPERA_MS } from './tela-instrutor.js';
+import { avisoDeSaida } from './tela-instrutor.js';
 
 const DESTAQUE_MS = 60000;
 const RITMO_MS = 15000;
@@ -11,9 +11,12 @@ const RITMO_MS = 15000;
 const DIAS_DE_COBRADAS = 7;
 // Tempo do aviso "Cobrança feita" com o Desfazer à mão; depois disso, ele continua em Cobradas hoje.
 const AVISO_MS = 120000;
-// Distância, em pixels, em que dois toques seguidos contam como o mesmo lugar.
-const MESMO_LUGAR = 24;
+// Comanda aberta ao lado e ninguém mexendo nela: fecha, para não segurar os outros aparelhos.
+const PARADA_MS = 180000;
+// Sem largura para as duas coisas, a comanda aberta cobre a tela.
+const TELA_ESTREITA = '(max-width:1023px)';
 const MUDOU = 'A comanda mudou. Confira de novo.';
+const ESPERE = 'Espere terminar de gravar.';
 
 const emFrase = (itens) => {
   const partes = itens.map((i) => `${i.nome} ${i.qtd}`);
@@ -25,11 +28,11 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     abertas: [], cobradas: [], itens: [], doCache: true, carregou: false, fila: saida.listar(),
     aba: 'abertas', aviso: '', saindo: false, dia: inicioDoDia(agora()),
     prontoEm: 0, semAcesso: false, confirmando: null, cobrado: null, cancelando: null, desfazendo: null, corrigindo: null,
-    recados: new Map(), vistos: new Map(), ampliada: null,
+    recados: new Map(), vistos: new Map(), ampliada: null, fechadaPorTempo: '',
   };
   const inicio = agora().getTime();
   let encerrada = false;
-  const toque = { x: -99, y: -99 };
+  const estreita = window.matchMedia(TELA_ESTREITA);
   const semConexao = () => st.doCache || !navigator.onLine;
 
   const barra = el('div', { class: 'barra' });
@@ -37,8 +40,11 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
   const lista = el('div', { class: 'comandas' });
   const vazio = el('p', { class: 'vazio' });
   const busca = criarBusca(banco);
-  raiz.replaceChildren(...[barra, busca.no, el('div', { class: 'corpo' }, avisos, lista, vazio)].filter(Boolean));
-  lista.addEventListener('click', (e) => Object.assign(toque, { x: e.clientX, y: e.clientY }), true);
+  const alto = el('div', { class: 'alto' }, barra, busca.no);
+  const corpo = el('div', { class: 'corpo' }, avisos, lista, vazio);
+  const mesa = el('div', { class: 'mesa' }, corpo);
+  raiz.replaceChildren(alto, mesa);
+  vigiarToques(raiz);
 
   // ---------- Partes comuns ----------
 
@@ -136,9 +142,13 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
   }
 
   function confirmarComanda(comandaId, acao) {
-    if (!st.ampliada) ampliar(comandaId);
+    if (!ampliar(comandaId)) return;
+    if (gravando()) {
+      agir(() => { st.ampliada.erro = ESPERE; });
+      return;
+    }
     // Cobrar com item escolhido e não incluído deixaria esse item de fora da conta.
-    if (acao === 'cobrar' && st.ampliada?.montagem.pendentes().length) {
+    if (acao === 'cobrar' && st.ampliada.montagem.pendentes().length) {
       agir(() => { st.ampliada.erro = 'Antes de cobrar, salve ou desfaça o que você mudou nos itens.'; });
       return;
     }
@@ -153,7 +163,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
   function perguntaDaComanda(a, c) {
     const apagar = c.acao === 'apagar';
     const n = c.lancamentos.length;
-    return el('div', { class: 'nota' },
+    return [
       el('p', { class: 'pergunta' }, apagar
         ? `Apagar ${plural(n, 'item', 'itens')} de ${c.cliente}? ${n === 1 ? 'Ele não será cobrado.' : 'Eles não serão cobrados.'}`
         : `Já cobrou de ${c.cliente}: ${emFrase(somarItens(c.lancamentos, st.itens))}?`),
@@ -162,7 +172,8 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
         botao(apagar ? 'Não' : 'Ainda não', () => agir(() => { st.confirmando = null; }), { disabled: c.gravando }),
         botao(apagar ? 'Apagar tudo' : 'Sim, está cobrado', () => (apagar ? apagarComanda(c) : cobrar(c)), {
           class: apagar ? 'apagar mesmo' : 'acao', disabled: c.gravando || cedo() || semConexao(),
-        })));
+        })),
+    ];
   }
 
   function cancelar(l) {
@@ -170,7 +181,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     ampliada.apagando = true;
     banco.cancelar(l.id, { enviado: Boolean(l.recebidoEm) })
       .catch((e) => agir(() => st.recados.set(l.comandaId, e.message)))
-      .finally(() => { ampliada.apagando = false; });
+      .finally(() => agir(() => { ampliada.apagando = false; }));
     agir(() => { st.cancelando = null; });
   }
 
@@ -224,60 +235,89 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     const rascunho = rascunhoDe(a.comandaId);
     cartao.setAttribute('aria-label', a.cliente);
     cartao.classList.add('abre');
-    cartao.classList.toggle('nova', novo);
+    const escolhida = st.ampliada?.comandaId === a.comandaId;
+    cartao.classList.toggle('aberta', escolhida);
+    cartao.setAttribute('aria-current', String(escolhida));
     cartao.classList.toggle('recente', a.comandaId === destaque && agora().getTime() - inicio < DESTAQUE_MS);
     trocar(cartao,
-      el('div', { class: 'topo' },
-        el('h3', {}, botao(a.cliente, () => ampliar(a.comandaId), { class: 'abrir', 'aria-label': `Abrir comanda de ${a.cliente}` })),
-        novo && el('span', { class: 'selo' }, 'Item novo')),
-      el('p', { class: 'fraco' }, `último item ${quando(a.ultimoEm, agora())}`),
+      el('h3', {}, botao(a.cliente, () => ampliar(a.comandaId), { class: 'abrir', 'aria-label': `Abrir comanda de ${a.cliente}` })),
+      el('p', { class: 'fraco' }, novo && [el('span', { class: 'selo' }, 'Item novo'), ' '], `último item ${quando(a.ultimoEm, agora())}`),
       a.ocupada && el('p', { class: 'nota alerta' }, `${ocupadaPor(a.ocupada)}.`),
       recadosDaComanda(a),
       rascunho && el('p', { class: 'nota alerta' }, `${plural(rascunho.itens.length, 'item mudado não foi salvo', 'itens mudados não foram salvos')}.`),
       totais(a.lancamentos),
-      botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: 'acao cobrar', disabled: semConexao() || Boolean(a.ocupada) }));
+      botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: 'cobrar', disabled: semConexao() || Boolean(a.ocupada) }));
   }
 
-  // ---------- Comanda ampliada ----------
+  // ---------- Comanda aberta ao lado ----------
 
+  const gravando = () => Boolean(st.confirmando?.gravando || st.ampliada?.apagando);
+
+  // Diz se a comanda pedida ficou aberta. Uma por vez: abrir outra fecha e solta a anterior.
   function ampliar(comandaId) {
+    if (st.ampliada?.comandaId === comandaId) return true;
     const a = st.abertas.find((x) => x.comandaId === comandaId);
-    if (!a) return;
-    const nascida = Date.now();
-    const onde = { ...toque };
-    const partes = { nome: el('h2'), hora: el('span', { class: 'fraco' }), conta: el('section', { class: 'conta' }), lancados: el('section', { class: 'lancados' }), incluido: el('div'), erro: el('p', { role: 'alert' }) };
-    partes.incluir = el('section', { class: 'incluir', 'aria-label': 'Incluir ou mudar itens' });
-    partes.botao = botao('', incluir);
-    const dialogo = el('dialog', { class: 'comanda ampliada' },
-      el('div', { class: 'cabeca' }, partes.nome, partes.hora, botao('Fechar', () => dialogo.close())),
-      el('div', { class: 'miolo' }, partes.conta, partes.incluir, partes.lancados));
-    st.ampliada = { comandaId, cliente: a.cliente, dialogo, partes, erro: '', incluido: '', apagando: false, soma: null };
+    if (!a) return false;
+    if (st.ampliada && gravando()) {
+      agir(() => { st.ampliada.erro = ESPERE; });
+      return false;
+    }
+    if (st.ampliada) fecharAmpliada();
+    segurarToqueDuplo();
+    st.fechadaPorTempo = '';
+    const partes = {
+      nome: el('h2'), hora: el('span', { class: 'fraco' }), conta: el('section', { class: 'conta' }), lancados: el('section', { class: 'lancados' }),
+      incluir: el('section', { class: 'incluir', 'aria-label': 'Incluir ou mudar itens' }), incluido: el('div'), resto: el('div', { class: 'botoes resto' }),
+      erro: el('p', { role: 'alert' }), acao: el('div', { class: 'passo' }),
+    };
+    partes.pe = el('div', { class: 'pe' }, partes.erro, partes.acao);
+    const dialogo = el('dialog', { class: 'comanda ampliada', closedby: 'closerequest' },
+      el('div', { class: 'cabeca' }, partes.nome, partes.hora, botao('Fechar', () => agir(fecharAmpliada), { class: 'texto' })),
+      el('div', { class: 'miolo' }, partes.conta, partes.lancados, partes.incluir, partes.resto),
+      partes.pe);
+    st.ampliada = { comandaId, cliente: a.cliente, dialogo, partes, erro: '', incluido: '', apagando: false, soma: null, usadaEm: agora().getTime() };
     montarInclusao();
 
-    // O segundo toque de um toque duplo no cartão cairia num botão daqui.
-    dialogo.addEventListener('click', (e) => {
-      if (e.detail && Date.now() - nascida < ESPERA_MS && Math.hypot(e.clientX - onde.x, e.clientY - onde.y) < MESMO_LUGAR) e.stopPropagation();
-      // Só fecha quem apertou e soltou do lado de fora: selecionar um texto pode terminar lá.
-      else if (e.target === dialogo && dialogo.apertou === dialogo) dialogo.close();
-    }, true);
-    dialogo.addEventListener('pointerdown', (e) => { dialogo.apertou = e.target; });
+    const { ampliada } = st;
+    for (const tipo of ['pointerdown', 'keydown', 'input', 'wheel', 'scroll']) {
+      dialogo.addEventListener(tipo, () => { ampliada.usadaEm = agora().getTime(); }, { capture: true, passive: true });
+    }
     dialogo.addEventListener('close', () => {
       if (st.ampliada?.dialogo === dialogo) agir(fecharAmpliada);
     });
-    raiz.append(dialogo);
-    dialogo.showModal();
+    mesa.append(dialogo);
+    dialogo.show();
     banco.ocupar?.(comandaId);
     desenhar();
+    // As colunas mudaram de lugar: a comanda escolhida continua à vista.
+    cartoes.get(`abertas:${comandaId}`)?.scrollIntoView({ block: 'nearest' });
+    return true;
   }
 
   function fecharAmpliada() {
     const { dialogo, comandaId } = st.ampliada;
     st.ampliada = null;
+    segurarToqueDuplo();
     banco.soltar?.(comandaId);
     largarPergunta();
     Object.assign(st, { cancelando: null, corrigindo: null });
+    // Parte inerte não recebe o foco de volta.
+    taparFundo(false);
     dialogo.close();
     dialogo.remove();
+  }
+
+  function aoTeclar(e) {
+    if (e.key === 'Escape' && st.ampliada) agir(fecharAmpliada);
+  }
+
+  // O que foi escolhido e não salvo fica guardado, como ao fechar na mão. Nome sendo corrigido não fica: aí espera.
+  function fecharSeParada() {
+    const { ampliada } = st;
+    if (!ampliada || gravando() || agora() - ampliada.usadaEm < PARADA_MS) return;
+    if (st.corrigindo && st.corrigindo.campo.value !== ampliada.cliente) return;
+    st.fechadaPorTempo = `A comanda de ${ampliada.cliente} foi fechada por falta de uso.`;
+    fecharAmpliada();
   }
 
   // Os mesmos botões de quem lança. O que foi escolhido e não incluído volta quando a comanda é aberta de novo.
@@ -306,8 +346,8 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
       },
       itens,
     });
-    const { incluir: secao, incluido, erro, botao: enviar } = ampliada.partes;
-    secao.replaceChildren(el('h3', {}, 'Incluir ou mudar itens'), ampliada.montagem.teclas, incluido, ampliada.montagem.lista, el('div', { class: 'fim' }, erro, enviar));
+    const { incluir: secao, incluido } = ampliada.partes;
+    secao.replaceChildren(el('h3', {}, 'Incluir ou mudar itens'), ampliada.montagem.teclas, incluido, ampliada.montagem.lista);
   }
 
   function incluir() {
@@ -335,8 +375,12 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     rascunhos.apagar(envioId);
     Object.assign(ampliada, { erro: '', incluido: `${montagem.mudaExistente() ? 'Salvo' : 'Incluído'}: ${montagem.emOrdem().map((i) => `${i.nome} ${comEra(i)}`).join(' · ')}` });
     ampliada.enviando = false;
+    // O Cobrar aparece no lugar deste botão.
+    segurarToqueDuplo();
+    const noBotao = ampliada.partes.acao.contains(document.activeElement);
     montarInclusao();
     desenhar();
+    if (noBotao) ampliada.partes.acao.querySelector('button')?.focus();
   }
 
   function desenharAmpliada() {
@@ -351,8 +395,10 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     partes.nome.textContent = a.cliente;
     partes.hora.textContent = `último item ${quando(a.ultimoEm, agora())}`;
     // Com uma pergunta aberta, só ela responde.
-    partes.incluir.inert = Boolean(c || corrigindo || a.ocupada);
-    partes.lancados.inert = Boolean(c || corrigindo || a.ocupada);
+    const parada = Boolean(c || corrigindo || a.ocupada);
+    for (const parte of [partes.incluir, partes.lancados, partes.resto]) parte.inert = parada;
+    for (const parte of [partes.incluir, partes.resto]) parte.hidden = parada;
+    partes.lancados.hidden = Boolean(c || corrigindo);
 
     if (corrigindo) {
       if (!partes.conta.contains(corrigindo.form)) {
@@ -365,8 +411,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
         a.ocupada && el('div', { class: 'nota alerta', role: 'status' },
           el('p', {}, `${ocupadaPor(a.ocupada)}.`), el('p', {}, 'Dá para cobrar assim que ela for liberada.')),
         !c && recadosDaComanda(a),
-        totais(c ? c.lancamentos : a.lancamentos),
-        c ? perguntaDaComanda(a, c) : botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: montagem.pendentes().length ? 'cobrar' : 'acao cobrar', disabled: semConexao() || Boolean(a.ocupada) }));
+        c && totais(c.lancamentos));
     }
     trocar(partes.lancados,
       el('h3', {}, 'Já lançado'), listaDeLancados(a.lancamentos, {
@@ -374,18 +419,27 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
         aoAbrir: (itemId) => agir(() => { ampliada.soma = itemId; st.cancelando = null; }),
         detalhe: detalheDoLancamento,
         acoes: acoesDoLancamento,
-      }),
-      el('div', { class: 'botoes' },
-        botao('Corrigir nome', () => agir(() => { st.corrigindo = { comandaId: a.comandaId, ...formularioDeNome(a) }; }), { class: 'texto' }),
-        botao('Apagar comanda', () => confirmarComanda(a.comandaId, 'apagar'), { class: 'apagar', disabled: semConexao() })));
+      }));
+    trocar(partes.resto,
+      botao('Corrigir nome', () => agir(() => { st.corrigindo = { comandaId: a.comandaId, ...formularioDeNome(a) }; }), { class: 'texto' }),
+      botao('Apagar comanda', () => confirmarComanda(a.comandaId, 'apagar'), { class: 'apagar', disabled: semConexao() }));
 
     montagem.desenhar();
-    const falta = montagem.falta();
+    if (ampliada.erro === ESPERE && !gravando()) ampliada.erro = '';
     partes.erro.textContent = ampliada.erro;
     trocar(partes.incluido, ampliada.incluido && el('p', { class: 'enviado', role: 'status' }, ampliada.incluido));
-    partes.botao.hidden = !montagem.pendentes().length;
-    partes.botao.className = falta ? 'grande espera' : 'grande acao';
-    trocar(partes.botao, falta?.texto ?? [montagem.mudaExistente() ? 'Salvar na comanda' : 'Incluir na comanda', ' ', el('small', {}, resumo(montagem.emOrdem()))]);
+    partes.pe.hidden = Boolean(corrigindo);
+    trocar(partes.acao, c ? perguntaDaComanda(a, c) : proximoPasso(a, montagem));
+  }
+
+  // Um botão só: o que foi mudado se salva primeiro, e então ele vira o Cobrar.
+  function proximoPasso(a, montagem) {
+    if (!montagem.pendentes().length || a.ocupada) {
+      return botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: 'grande acao', disabled: semConexao() || Boolean(a.ocupada) });
+    }
+    const falta = montagem.falta();
+    return botao(falta?.texto ?? [montagem.mudaExistente() ? 'Salvar na comanda' : 'Incluir na comanda', ' ', el('small', {}, resumo(montagem.emOrdem()))],
+      incluir, { class: falta ? 'grande espera' : 'grande acao' });
   }
 
   // ---------- Cobradas hoje ----------
@@ -427,6 +481,12 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
 
   // ---------- Tela ----------
 
+  // Em tela estreita a comanda cobre tudo: o que ficou atrás não pode receber toque nem foco.
+  function taparFundo(sim) {
+    const vizinhos = [...raiz.parentElement.children].filter((n) => n !== raiz);
+    for (const parte of [alto, corpo, ...vizinhos]) parte.inert = sim;
+  }
+
   function desenhar() {
     if (encerrada) return;
     conferirCongelada();
@@ -434,6 +494,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     const hoje = cobradasHoje();
     const naTela = abertas ? st.abertas : hoje;
     const aba = (nome, texto) => botao(texto, () => agir(() => {
+      if (st.aba !== nome && st.ampliada) fecharAmpliada();
       Object.assign(st, { aba: nome, desfazendo: null, cancelando: null });
       largarPergunta();
     }), { 'aria-pressed': st.aba === nome });
@@ -451,12 +512,14 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
       st.saindo && st.fila.length + comecadas.length > 0 && avisoDeSaida(st.fila, comecadas, () => agir(() => { st.saindo = false; }), aoSair),
       (!navigator.onLine || (st.carregou && st.doCache)) && el('p', { class: 'nota alerta', role: 'status' }, 'Sem conexão. A tela pode estar desatualizada.'),
       st.aviso && el('p', { class: 'nota alerta', role: 'alert' }, st.aviso),
+      st.fechadaPorTempo && el('p', { class: 'nota', role: 'status' }, st.fechadaPorTempo),
       abertas && avisoDeCobrado(),
       st.carregou && soltas.length > 0 && pendente(`${plural(soltas.length, 'comanda começada não foi enviada', 'comandas começadas não foram enviadas')}.`, 'Continuar'),
       recusados > 0 && pendente(`${plural(recusados, 'envio recusado', 'envios recusados')}.`, 'Resolver'));
 
     desenharCartoes(naTela, abertas ? 'comandaId' : 'cobrancaId', abertas ? montarAberta : montarCobrada);
     desenharAmpliada();
+    taparFundo(Boolean(st.ampliada) && estreita.matches);
     vazio.hidden = naTela.length > 0;
     if (st.semAcesso) vazio.textContent = 'As comandas voltam a aparecer quando o acesso voltar.';
     else if (!st.carregou) vazio.textContent = navigator.onLine ? 'Carregando comandas.' : 'As comandas aparecem quando a conexão voltar.';
@@ -498,14 +561,18 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
       Object.assign(st, { dia: hoje, desfazendo: null });
       encerrarDia = observarDia();
     }
+    fecharSeParada();
     desenhar();
   }, RITMO_MS);
   window.addEventListener('online', desenhar);
   window.addEventListener('offline', desenhar);
+  estreita.addEventListener('change', desenhar);
+  document.addEventListener('keydown', aoTeclar);
 
   return () => {
     encerrada = true;
     if (st.ampliada) {
+      taparFundo(false);
       st.ampliada.dialogo.remove();
       banco.soltar?.(st.ampliada.comandaId);
     }
@@ -515,5 +582,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     clearInterval(relogio);
     window.removeEventListener('online', desenhar);
     window.removeEventListener('offline', desenhar);
+    estreita.removeEventListener('change', desenhar);
+    document.removeEventListener('keydown', aoTeclar);
   };
 }

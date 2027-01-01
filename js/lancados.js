@@ -9,8 +9,11 @@ function porChave(lista, chave) {
   return [...grupos];
 }
 
+const conteudo = (nome, qtd, detalhe) => el('span', { class: 'registro' },
+  el('b', {}, nome), ' ', el('strong', {}, String(qtd)), ' ', el('span', { class: 'fraco' }, detalhe));
+
 const linha = (l, detalhe, acoes) => el('li', { class: 'lancado', 'data-id': l.id },
-  el('span', {}, `${l.itemNome} ${l.qtd} `, el('span', { class: 'fraco' }, detalhe)),
+  conteudo(l.itemNome, l.qtd, detalhe),
   acoes && el('span', { class: 'botoes' }, acoes));
 
 // Quantidade baixada depois: quanto era e quem mudou.
@@ -27,7 +30,7 @@ export function listaDeLancados(lancamentos, { aberto, aoAbrir, detalhe, podeApa
     const quem = porChave(partes, 'autorNome').map(([nome, dele]) => `${nome} ${somar(dele)}`);
     if (partes.some((l) => !l.recebidoEm)) quem.push('aguardando envio');
     return el('li', { class: 'lancado', 'data-item': itemId },
-      el('span', {}, `${partes[0].itemNome} ${somar(partes)} `, el('span', { class: 'fraco' }, quem.join(' · '))),
+      conteudo(partes[0].itemNome, somar(partes), quem.join(' · ')),
       partes.some(podeApagar) && el('span', { class: 'botoes' },
         botao(mostrando ? 'Não' : 'Apagar', () => aoAbrir(mostrando ? null : itemId), { class: !mostrando && 'apagar', 'aria-expanded': mostrando })),
       mostrando && el('div', { class: 'partes' }, el('b', {}, 'Qual deles apagar?'), el('ul', {}, partes.map(umaLinha))));

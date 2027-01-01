@@ -1,6 +1,6 @@
-// Escolha dos itens: os botões dos calibres e, embaixo, a comanda que vai aparecendo. Serve ao celular e ao caixa.
+// Escolha dos itens: os botões dos calibres, com a quantidade abrindo no meio deles, e embaixo a comanda que vai aparecendo. Serve ao celular e ao caixa.
 import { CAIXA, planejarReducao, QTD_MAX, qtdInicial } from './dominio.js';
-import { botao, el, plural, trocar } from './dom.js';
+import { botao, el, plural, segurarToqueDuplo, trocar } from './dom.js';
 
 // Quanto cada botão soma. A caixa troca a quantidade sugerida, em vez de somar nela.
 const ATALHOS = { municao: [5, 10, CAIXA], cartucho: [1, 5, 10] };
@@ -29,9 +29,9 @@ export function criarMontagem({
 }) {
   const teclas = el('div', { class: 'teclas' });
   const lista = el('div', { class: 'montando' });
-  const cabeca = el('h3');
-  const selo = el('span', { class: 'fraco' });
-  let nota = null;
+  // Os botões e a quantidade aberta não são refeitos: refazer tiraria o foco de quem digita e fecharia o teclado do celular.
+  let botoes = new Map();
+  let painel = null;
 
   const pendentes = () => [...itens].filter(([, i]) => mudou(i));
   const emOrdem = () => catalogo().filter((i) => itens.has(i.id) && mudou(itens.get(i.id))).map((i) => itens.get(i.id));
@@ -40,7 +40,6 @@ export function criarMontagem({
 
   // A comanda mudou por baixo, ou é outra comanda: o que a pessoa pôs ou tirou continua valendo, em cima do total novo.
   function acertarBases() {
-    let mexeu = false;
     for (const [id, i] of itens) {
       const total = jaTem(id)?.total ?? null;
       const base = i.base ?? 0;
@@ -48,13 +47,9 @@ export function criarMontagem({
         if (Number.isInteger(i.qtd)) i.qtd += total - base;
         Object.assign(i, { base: total, sugerida: false });
         if (i.qtd < 1 && i.qtd !== null) itens.delete(id);
-        mexeu = true;
+        else if (painel?.item === i && Number.isInteger(i.qtd)) painel.campo.value = i.qtd;
       }
     }
-    if (!mexeu) return;
-    const digitando = lista.contains(document.activeElement) && document.activeElement.matches('input');
-    desenharLista();
-    if (digitando) lista.querySelector('input')?.focus({ preventScroll: true });
   }
 
   function textoDaNota(i) {
@@ -63,42 +58,73 @@ export function criarMontagem({
     return i.qtd > i.base ? `Tinha ${i.base}. Entram mais ${i.qtd - i.base}.` : `Tinha ${i.base}. Saem ${i.base - i.qtd}.`;
   }
 
-  // Os botões e o título mudam a cada toque; a lista só quando entra, sai ou abre um item, para não tirar o foco de quem digita.
   function desenhar() {
     acertarBases();
-    cabeca.textContent = titulo();
-    selo.textContent = pendentes().length ? marca : '';
-    if (nota && itens.has(ativo)) nota.textContent = textoDaNota(itens.get(ativo));
-    trocar(teclas, catalogo().filter((i) => i.ativo).map((i) => {
+    desenharTeclas();
+    desenharPainel();
+    desenharLista();
+  }
+
+  // O número vai grande no botão; "tiros" e "alvos" ficam só para o leitor de tela.
+  function valorNoBotao(item) {
+    const [n, unidade] = quantos(item).split(' ');
+    return el('small', {}, n, unidade && el('span', { class: 'oculto' }, ` ${unidade}`));
+  }
+
+  function desenharTeclas() {
+    const ativos = catalogo().filter((i) => i.ativo);
+    if (ativos.map((i) => i.id).join() !== [...botoes.keys()].join()) {
+      botoes = new Map(ativos.map(({ id }) => [id, botoes.get(id) ?? botao('', () => tocar(id))]));
+      teclas.replaceChildren(...botoes.values());
+      painel = null;
+    }
+    for (const i of ativos) {
+      const tecla = botoes.get(i.id);
       const escolhido = itens.get(i.id);
       const total = jaTem(i.id)?.total;
       const mostrar = escolhido ?? (total ? { tipo: i.tipo, qtd: total } : null);
-      return botao(mostrar ? [i.nome, el('small', {}, quantos(mostrar))] : i.nome, () => tocar(i.id), {
-        'aria-label': i.nome,
-        'aria-pressed': Boolean(escolhido),
-        'aria-description': mostrar ? quantos(mostrar) : '',
-        class: escolhido && `${valido(i.id, escolhido) ? 'pronto' : 'falta'}${ativo === i.id ? ' ativo' : ''}`,
-      });
-    }));
+      const texto = `${i.nome}${mostrar ? quantos(mostrar) : ''}`;
+      if (tecla.textContent !== texto) tecla.replaceChildren(...[el('span', {}, i.nome), mostrar && valorNoBotao(mostrar)].filter(Boolean));
+      tecla.className = [
+        escolhido && (valido(i.id, escolhido) ? 'pronto' : 'falta'), escolhido && ativo === i.id && 'ativo', !escolhido && total && 'tem',
+      ].filter(Boolean).join(' ');
+      const situacao = { label: i.nome, pressed: Boolean(escolhido), expanded: Boolean(escolhido) && ativo === i.id, description: mostrar ? quantos(mostrar) : '' };
+      for (const [nome, valor] of Object.entries(situacao)) tecla.setAttribute(`aria-${nome}`, String(valor));
+    }
   }
 
-  // Do último item escolhido para o primeiro. Só um fica aberto por vez, para a tela não crescer.
+  function desenharPainel() {
+    const item = itens.get(ativo);
+    if (painel?.item !== item) {
+      painel?.no.remove();
+      painel = item ? criarPainel(ativo, item) : null;
+      if (painel) (botoes.get(ativo) ?? teclas.lastElementChild)?.after(painel.no);
+    }
+    if (!item) return;
+    painel.nota.textContent = textoDaNota(item);
+    painel.tirar.textContent = item.base ? 'Desfazer' : 'Tirar';
+    painel.tirar.setAttribute('aria-label', item.base ? `Desfazer a mudança em ${item.nome}` : `Tirar ${item.nome}`);
+  }
+
+  // Do último item escolhido para o primeiro.
   function desenharLista() {
-    const linhas = [...itens].reverse().map(([id, item]) => (id === ativo ? itemAberto(id, item) : linhaEscolhida(id, item)));
-    lista.replaceChildren(...(linhas.length
-      ? [el('div', { class: 'topo' }, cabeca, selo), ...linhas]
-      : []));
+    const linhas = pendentes().reverse().map(([id, item]) => linhaEscolhida(id, item));
+    trocar(lista, linhas.length > 0 && [el('div', { class: 'topo' }, el('h3', {}, titulo()), el('span', { class: 'fraco' }, marca)), ...linhas]);
   }
 
   function linhaEscolhida(id, item) {
     const falta = !valido(id, item);
-    return botao([el('b', {}, item.nome), ' ', el('span', {}, falta ? 'falta a quantidade' : comEra(item)), ' ', el('span', { class: 'mudar' }, 'Mudar')],
-      () => tocar(id), { class: falta ? 'escolhida falta' : 'escolhida' });
+    const [n, ...resto] = comEra(item).split(' ');
+    return botao([
+      el('b', {}, item.nome), ' ',
+      falta ? el('span', { class: 'qtd' }, 'falta a quantidade') : el('span', { class: 'qtd' }, el('strong', {}, n), ` ${resto.join(' ')}`), ' ',
+      el('span', { class: 'mudar' }, 'Mudar'),
+    ], () => tocar(id), { class: falta ? 'escolhida falta' : 'escolhida' });
   }
 
-  function itemAberto(id, item) {
+  function criarPainel(id, item) {
     const campo = el('input', {
-      inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': `Quantidade de ${item.nome}`, value: Number.isNaN(item.qtd) ? '' : item.qtd ?? '',
+      inputmode: 'numeric', autocomplete: 'off', maxlength: 4, placeholder: 'quantos?', 'aria-label': `Quantidade de ${item.nome}`, value: Number.isNaN(item.qtd) ? '' : item.qtd ?? '',
       aoDigitar: () => {
         const texto = campo.value.trim();
         item.sugerida = false;
@@ -115,21 +141,23 @@ export function criarMontagem({
       campo.value = item.qtd;
       aoMudar();
     };
-    nota = el('p', { class: 'fraco antes' }, textoDaNota(item));
-    return el('div', { class: 'item' },
-      el('b', {}, item.nome),
-      botao('−', somar(-1), { 'aria-label': `Menos ${item.nome}` }), campo, botao('+', somar(1), { 'aria-label': `Mais ${item.nome}` }),
+    const nota = el('p', { class: 'antes' });
+    const tirarItem = botao('', () => tirar(id), { class: 'texto' });
+    const no = el('div', { class: 'quantidade', role: 'group', 'aria-label': item.nome },
+      el('div', { class: 'contador' },
+        botao('−', somar(-1), { 'aria-label': `Menos ${item.nome}` }), campo, botao('+', somar(1), { 'aria-label': `Mais ${item.nome}` })),
       nota,
       el('div', { class: 'mais' },
         (ATALHOS[item.tipo] ?? []).map((n) => botao(n === CAIXA ? `Caixa ${n}` : `+${n}`, somar(n), { 'aria-label': `${item.nome}: mais ${n}` })),
-        botao(item.base ? 'Desfazer' : 'Tirar', () => tirar(id), { class: 'texto', 'aria-label': item.base ? `Desfazer a mudança em ${item.nome}` : `Tirar ${item.nome}` })));
+        tirarItem));
+    return { item, no, campo, nota, tirar: tirarItem };
   }
 
   function abrir(id) {
     // Olhou e não mudou nada: não fica na lista do que falta enviar.
     for (const [outro, i] of itens) if (outro !== id && !mudou(i)) itens.delete(outro);
+    if (ativo !== id) segurarToqueDuplo();
     ativo = id;
-    desenharLista();
     aoMudar();
   }
 
@@ -141,10 +169,9 @@ export function criarMontagem({
       itens.set(id, total ? itemNovo(novoId(), item, total, false, total) : itemNovo(novoId(), item));
     }
     abrir(id);
-    // Em tela baixa, rola só o bastante para ver também o item escolhido antes deste.
-    const aberto = lista.querySelector('.item');
-    aberto.nextElementSibling?.scrollIntoView({ block: 'nearest' });
-    aberto.scrollIntoView({ block: 'nearest' });
+    // Em tela baixa, a quantidade vem por último: se não couberem os dois, é ela que fica à vista.
+    botoes.get(id)?.scrollIntoView({ block: 'nearest' });
+    painel?.no.scrollIntoView({ block: 'nearest' });
   }
 
   function tirar(id) {
@@ -153,7 +180,6 @@ export function criarMontagem({
     abrir(null);
   }
 
-  desenharLista();
   return {
     teclas,
     lista,
@@ -166,7 +192,7 @@ export function criarMontagem({
     // O que impede de enviar, nas palavras do botão. Sem nada faltando, devolve null.
     falta() {
       if (!itens.size) return { texto: 'Agora toque no que foi usado' };
-      const campoDe = (id) => () => { abrir(id); return lista.querySelector('input'); };
+      const campoDe = (id) => () => { abrir(id); return painel.campo; };
       if (!pendentes().length) return { texto: `Mude a quantidade de ${[...itens.values()][0].nome}`, campo: campoDe([...itens.keys()][0]) };
       for (const [id, i] of pendentes()) {
         const campo = campoDe(id);
