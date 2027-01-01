@@ -25,7 +25,13 @@ export function criarRascunhos(storage, uid) {
 
   return {
     listar,
-    guardar: (rascunho) => gravar([...semEste(rascunho.id), rascunho]),
+    // Sem item, não há o que guardar. Igual ao que já está lá, não grava de novo.
+    acompanhar(rascunho) {
+      const atual = listar().find((r) => r.id === rascunho.id);
+      if (!rascunho.itens.length) {
+        if (atual) gravar(semEste(rascunho.id));
+      } else if (JSON.stringify(atual) !== JSON.stringify(rascunho)) gravar([...semEste(rascunho.id), rascunho]);
+    },
     apagar(id) {
       if (listar().some((r) => r.id === id)) gravar(semEste(id));
     },

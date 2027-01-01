@@ -65,12 +65,14 @@ function montarDentro(usuario) {
     desmontar?.();
     desmontar = montar(raiz, { banco, saida, rascunhos, usuario, aoSair: sair, ...extras });
   };
-  const recepcao = () => mostrar(montarRecepcao, {
-    aoLancar: () => {
-      history.pushState({ lancar: true }, '');
-      mostrar(montarInstrutor, { aoVoltar: recepcao });
-    },
-  });
+  // Entra no histórico para o Voltar do aparelho trazer de volta ao caixa.
+  const lancar = (extras) => {
+    history.pushState({ lancar: true }, '');
+    mostrar(montarInstrutor, { aoVoltar: recepcao, ...extras });
+  };
+  function recepcao(destaque = null) {
+    mostrar(montarRecepcao, { destaque, aoLancar: () => lancar({ direta: true }), aoVerPendentes: () => lancar() });
+  }
   if (usuario.papel === 'recepcao') recepcao();
   else mostrar(montarInstrutor);
 
@@ -92,7 +94,7 @@ function abrir() {
 
 // O GitHub Pages não deixa proibir por cabeçalho que outra página coloque esta dentro dela.
 if (window.top === window.self) {
-  // Recarregar guarda a marca de "Lançar item", mas a tela recomeça pela recepção.
+  // Recarregar guarda a marca de quem estava lançando, mas a tela recomeça pela recepção.
   history.replaceState(null, '');
   cuidarDaVersao(document.getElementById('versao'));
   abrir();

@@ -1,22 +1,13 @@
-import { abertasComNome, abertasParecidas, acharAberta, CAIXA, horaDe, NOME_MAX, QTD_MAX, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
+import { abertasComNome, abertasParecidas, acharAberta, horaDe, NOME_MAX, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { lerFrase } from './fala.js';
+import { criarMontagem, itemNovo, resumo } from './montagem.js';
 import { donoDoRascunho, itensDoRascunho } from './rascunho.js';
 import { criarVoz } from './voz.js';
-
-// Quanto cada botão soma. A caixa troca a quantidade sugerida, em vez de somar nela.
-const ATALHOS = { municao: [5, 10, CAIXA], cartucho: [1, 5, 10] };
 
 const contarItens = (envios) => envios.reduce((n, e) => n + e.lancamentos.length, 0);
 // Espera antes de aceitar a confirmação, para um clique duplo não confirmar o que ninguém leu.
 export const ESPERA_MS = 500;
-
-function quantos(item) {
-  if (!validarQtd(item.qtd)) return 'quantos?';
-  return item.tipo === 'alvo' ? plural(item.qtd, 'alvo', 'alvos') : plural(item.qtd, 'tiro', 'tiros');
-}
-
-const resumo = (itens) => itens.map((i) => `${i.nome} ${i.qtd}`).join(' · ');
 
 function perdaAoSair(rascunhos) {
   if (rascunhos.length === 1) return `Os itens de ${donoDoRascunho(rascunhos[0])} não foram enviados. Se sair agora, eles serão apagados deste aparelho.`;
@@ -33,7 +24,7 @@ export function avisoDeSaida(fila, rascunhos, aoFicar, aoSair) {
     el('div', { class: 'botoes' }, botao('Ficar', aoFicar, { class: 'acao' }), botao('Sair mesmo assim', aoSair)));
 }
 
-export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair, aoVoltar = null }) {
+export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair, aoVoltar = null, direta = false }) {
   const st = {
     abertas: [], itens: [], doCache: true, carregou: false, fila: saida.listar(),
     aviso: '', confirmando: null, paraApagar: new Set(), ed: null, voz: null, travado: false, prontoEm: 0, lista: null, enviado: null, semAcesso: false,
@@ -131,10 +122,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       ], () => abrirComanda(a.comandaId), { class: st.enviado?.comandaId === a.comandaId ? 'linha recente' : 'linha', 'data-id': a.comandaId })),
       listaVazia());
     trocar(pe,
-      botao('Nova comanda', () => {
-        abrirComanda(null);
-        st.ed.partes.nome.querySelector('input').focus({ preventScroll: true });
-      }, { class: 'acao', disabled: st.travado }),
+      botao('Nova comanda', comecarNova, { class: 'acao', disabled: st.travado }),
       botao('Falar', abrirVoz, { disabled: st.travado }));
   }
 
@@ -142,20 +130,40 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
 
   // Sair da lista entra no histórico, para o botão voltar do Android não fechar o app.
   function sairDaLista() {
-    if (!st.ed && !st.voz) history.pushState({ comanda: true }, '');
+    if (!direta && !st.ed && !st.voz) history.pushState({ comanda: true }, '');
     st.voz?.mic?.parar();
     Object.assign(st, { lista: null, aviso: '', confirmando: null, voz: null, ed: null, enviado: null });
   }
 
   function abrirEdicao(dados) {
     sairDaLista();
-    st.ed = { outra: false, itens: new Map(), ativo: null, erro: '', ouvido: null, partes: null, guardado: null, ...dados };
+    const { itens, ativo, ...resto } = dados;
+    const ed = { outra: false, erro: '', ouvido: null, partes: null, enviada: false, ...resto };
+    ed.montagem = criarMontagem({
+      catalogo: () => st.itens,
+      novoId: banco.novoId,
+      titulo: () => (ed.nova && ed.cliente.trim() ? `Comanda de ${ed.cliente.trim()}` : 'Nesta comanda, agora'),
+      aoMudar: () => { ed.erro = ''; desenharEdicao(); },
+      itens,
+      ativo,
+    });
+    st.ed = ed;
     montarEdicao();
   }
 
-  function abrirComanda(comandaId) {
+  function abrirComanda(comandaId, extras = {}) {
     const aberta = st.abertas.find((a) => a.comandaId === comandaId);
-    abrirEdicao({ envioId: banco.novoId(), comandaId: comandaId ?? banco.novoId(), nova: !comandaId, cliente: aberta?.cliente ?? '' });
+    abrirEdicao({ envioId: banco.novoId(), comandaId: comandaId ?? banco.novoId(), nova: !comandaId, cliente: aberta?.cliente ?? '', ...extras });
+  }
+
+  function comecarNova() {
+    abrirComanda(null);
+    st.ed.partes.nome.querySelector('input').focus({ preventScroll: true });
+  }
+
+  function sairDaEdicao() {
+    if (!direta) mostrarLista();
+    history.back();
   }
 
   // Os códigos voltam junto: se a comanda já tinha sido enviada, enviar de novo não duplica.
@@ -168,22 +176,14 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   // A cada mudança, para sobreviver ao Voltar e à página recarregada.
   function guardarRascunho() {
     const { ed } = st;
-    if (!ed.itens.size) {
-      if (ed.guardado) rascunhos.apagar(ed.envioId);
-      ed.guardado = null;
-      return;
-    }
-    const rascunho = { id: ed.envioId, comandaId: ed.comandaId, nova: ed.nova, cliente: ed.cliente, outra: ed.outra, itens: [...ed.itens] };
-    const texto = JSON.stringify(rascunho);
-    if (texto === ed.guardado) return;
-    rascunhos.guardar(rascunho);
-    ed.guardado = texto;
+    if (ed.enviada) return;
+    rascunhos.acompanhar({ id: ed.envioId, comandaId: ed.comandaId, nova: ed.nova, cliente: ed.cliente, outra: ed.outra, itens: [...ed.montagem.itens] });
   }
 
   function montarEdicao() {
     const { ed } = st;
     const partes = {
-      titulo: el('h2'), ouvido: el('div'), pergunta: el('h3', { class: 'secao' }), teclas: el('div', { class: 'teclas' }), aviso: el('div'), tituloDaComanda: el('h3'), itens: el('div', { class: 'montando' }),
+      titulo: el('h2'), ouvido: el('div'), pergunta: el('h3', { class: 'secao' }), aviso: el('div'),
       lancados: el('div'), erro: el('p', { role: 'alert' }), enviar: botao('', enviar),
       nome: el('label', {}, 'Nome do cliente', el('input', {
         maxlength: 60, autocomplete: 'off', autocapitalize: 'words', value: ed.nova ? ed.cliente : '',
@@ -192,10 +192,9 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     };
     ed.partes = partes;
     raiz.replaceChildren(
-      el('div', { class: 'barra' }, botao('Voltar', () => history.back(), { class: 'texto' }), partes.titulo),
-      el('div', { class: 'corpo' }, partes.ouvido, partes.nome, partes.aviso, partes.pergunta, partes.teclas, partes.itens, partes.lancados),
+      el('div', { class: 'barra' }, botao('Voltar', () => history.back(), { class: 'texto' }), partes.titulo, direta && botao('Falar', abrirVoz)),
+      el('div', { class: 'corpo' }, partes.ouvido, partes.nome, partes.aviso, partes.pergunta, ed.montagem.teclas, ed.montagem.lista, partes.lancados),
       el('div', { class: 'pe' }, partes.erro, partes.enviar));
-    desenharItens();
     desenharEdicao();
   }
 
@@ -224,17 +223,8 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
         el('b', {}, `Somar em ${a.cliente}`), ' ', el('span', { class: 'consumo' }, resumo(somarItens(a.lancamentos, st.itens))),
       ], () => usarAberta(a.comandaId), { class: 'linha', 'data-id': a.comandaId }))));
 
-    partes.tituloDaComanda.textContent = ed.nova && ed.cliente.trim() ? `Comanda de ${ed.cliente.trim()}` : 'Nesta comanda, agora';
     partes.pergunta.textContent = ed.nova ? 'O que foi usado' : 'O que mais foi usado?';
-    trocar(partes.teclas, st.itens.filter((i) => i.ativo).map((i) => {
-      const escolhido = ed.itens.get(i.id);
-      return botao(escolhido ? [i.nome, el('small', {}, quantos(escolhido))] : i.nome, () => tocarItem(i.id), {
-        'aria-label': i.nome,
-        'aria-pressed': Boolean(escolhido),
-        'aria-description': escolhido ? quantos(escolhido) : '',
-        class: escolhido && `${validarQtd(escolhido.qtd) ? 'pronto' : 'falta'}${ed.ativo === i.id ? ' ativo' : ''}`,
-      });
-    }));
+    ed.montagem.desenhar();
     trocar(partes.lancados, aberta && [
       el('h3', { class: 'secao' }, 'Já lançado'),
       el('p', { class: 'fraco' }, 'Lançou errado? Apague aqui.'),
@@ -245,10 +235,8 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     partes.erro.textContent = ed.erro;
     const falta = oQueFalta();
     partes.enviar.className = falta ? 'grande espera' : 'grande acao';
-    trocar(partes.enviar, falta?.texto ?? ['Enviar ao caixa', ' ', el('small', {}, resumo(emOrdem()))]);
+    trocar(partes.enviar, falta?.texto ?? ['Enviar ao caixa', ' ', el('small', {}, resumo(ed.montagem.emOrdem()))]);
   }
-
-  const emOrdem = () => st.itens.filter((i) => st.ed.itens.has(i.id)).map((i) => st.ed.itens.get(i.id));
 
   // O próximo passo, nas palavras do botão de baixo. Sem nada faltando, o botão envia.
   function oQueFalta() {
@@ -256,13 +244,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     if (ed.nova && !validarCliente(ed.cliente).ok) {
       return { texto: ed.cliente.trim().length > NOME_MAX ? 'O nome pode ter até 60 letras' : 'Escreva o nome do cliente', campo: () => ed.partes.nome.querySelector('input') };
     }
-    if (!ed.itens.size) return { texto: 'Agora toque no que foi usado' };
-    const [id, item] = [...ed.itens].find(([, i]) => !validarQtd(i.qtd)) ?? [];
-    if (!item) return null;
-    return {
-      texto: item.qtd === null ? `Falta a quantidade de ${item.nome}` : `A quantidade de ${item.nome} deve ser de 1 a ${QTD_MAX}`,
-      campo: () => { abrirQuantidade(id); return ed.partes.itens.querySelector('input'); },
-    };
+    return ed.montagem.falta();
   }
 
   function notaDoOuvido(o) {
@@ -353,83 +335,13 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       desenhar();
     });
     st.confirmando = null;
-    if (inteira && !ed.itens.size) {
-      mostrarLista();
-      history.back();
-    } else desenharEdicao();
-  }
-
-  const itemNovo = (item, qtd = qtdInicial(item.tipo), sugerida = true) => ({
-    lancamentoId: banco.novoId(), nome: item.nome, tipo: item.tipo, qtd, sugerida,
-  });
-
-  // Tocar escolhe e abre a quantidade; tocar de novo só reabre. Quem remove é o Tirar.
-  function tocarItem(id) {
-    const { ed } = st;
-    if (!ed.itens.has(id)) ed.itens.set(id, itemNovo(st.itens.find((i) => i.id === id)));
-    ed.erro = '';
-    abrirQuantidade(id);
-    // Em tela baixa, rola só o bastante para ver também o item escolhido antes deste.
-    const aberto = ed.partes.itens.querySelector('.item');
-    aberto.nextElementSibling?.scrollIntoView({ block: 'nearest' });
-    aberto.scrollIntoView({ block: 'nearest' });
-  }
-
-  function tirarItem(id) {
-    st.ed.itens.delete(id);
-    // Abrir outro item aqui poria o Tirar dele debaixo do segundo toque.
-    abrirQuantidade(null);
-  }
-
-  function abrirQuantidade(id) {
-    st.ed.ativo = id;
-    desenharItens();
-    desenharEdicao();
-  }
-
-  // A comanda vai aparecendo aqui, do último item escolhido para o primeiro. Só um fica aberto por vez, para a tela não crescer.
-  function linhaEscolhida(id, item) {
-    const falta = !validarQtd(item.qtd);
-    return botao([el('b', {}, item.nome), ' ', el('span', {}, falta ? 'falta a quantidade' : quantos(item)), ' ', el('span', { class: 'mudar' }, 'Mudar')],
-      () => tocarItem(id), { class: falta ? 'escolhida falta' : 'escolhida' });
-  }
-
-  function desenharItens() {
-    const { ed } = st;
-    const linhas = [...ed.itens].reverse().map(([id, item]) => (id === ed.ativo ? itemAberto(id, item) : linhaEscolhida(id, item)));
-    ed.partes.itens.replaceChildren(...(linhas.length
-      ? [el('div', { class: 'topo' }, ed.partes.tituloDaComanda, el('span', { class: 'fraco' }, 'Falta enviar')), ...linhas]
-      : []));
-  }
-
-  function itemAberto(id, item) {
-    const campo = el('input', {
-      inputmode: 'numeric', autocomplete: 'off', maxlength: 4, 'aria-label': `Quantidade de ${item.nome}`, value: Number.isNaN(item.qtd) ? '' : item.qtd ?? '',
-      aoDigitar: () => {
-        const texto = campo.value.trim();
-        item.sugerida = false;
-        if (texto) item.qtd = /^\d+$/.test(texto) ? Number(texto) : NaN;
-        else item.qtd = null;
-        desenharEdicao();
-      },
-    });
-    const somar = (n) => () => {
-      const base = n === CAIXA && item.sugerida ? 0 : item.qtd || 0;
-      item.qtd = Math.min(QTD_MAX, Math.max(1, base + n));
-      item.sugerida = false;
-      campo.value = item.qtd;
-      desenharEdicao();
-    };
-    return el('div', { class: 'item' },
-      el('b', {}, item.nome),
-      botao('−', somar(-1), { 'aria-label': `Menos ${item.nome}` }), campo, botao('+', somar(1), { 'aria-label': `Mais ${item.nome}` }),
-      el('div', { class: 'mais' },
-        (ATALHOS[item.tipo] ?? []).map((n) => botao(n === CAIXA ? `Caixa ${n}` : `+${n}`, somar(n), { 'aria-label': `${item.nome}: mais ${n}` })),
-        botao('Tirar', () => tirarItem(id), { class: 'texto', 'aria-label': `Tirar ${item.nome}` })));
+    if (inteira && !ed.montagem.itens.size) sairDaEdicao();
+    else desenharEdicao();
   }
 
   function enviar() {
     const { ed } = st;
+    if (ed.enviada) return;
     const falta = oQueFalta();
     if (falta) {
       falta.campo?.().focus();
@@ -440,22 +352,20 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     try {
       banco.enviar({
         id: ed.envioId, comandaId: ed.comandaId, cliente: ed.nova ? cliente : null, rotulo: cliente, criadoEm: new Date().toISOString(),
-        lancamentos: [...ed.itens].map(([itemId, i]) => ({
-          id: i.lancamentoId, itemId, itemNome: st.itens.find((x) => x.id === itemId)?.nome ?? i.nome, qtd: i.qtd,
-        })),
+        lancamentos: ed.montagem.lancamentos(),
       });
     } catch (e) {
       ed.erro = e.message;
       desenharEdicao();
       return;
     }
+    ed.enviada = true;
     rascunhos.apagar(ed.envioId);
-    st.enviado = { id: ed.envioId, comandaId: ed.comandaId, texto: `${cliente}: ${resumo(emOrdem())}` };
+    st.enviado = { id: ed.envioId, comandaId: ed.comandaId, texto: `${cliente}: ${resumo(ed.montagem.emOrdem())}` };
     // O segundo toque de um toque duplo cai onde estava o Enviar: os botões do pé esperam um instante.
     st.travado = true;
     setTimeout(() => { st.travado = false; desenhar(); }, 400);
-    mostrarLista();
-    history.back();
+    sairDaEdicao();
   }
 
   // ---------- Lançar por voz ----------
@@ -542,24 +452,24 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     const lido = lerFrase(frase);
     // Com homônimos abertos, quem escolhe em qual somar é a pessoa.
     const achada = abertasComNome(lido.nome, st.abertas).length > 1 ? null : acharAberta(lido.nome, st.abertas);
-    abrirComanda(achada?.comandaId ?? null);
-    const { ed } = st;
+    const itens = new Map();
     const foraDaLista = [];
     for (const i of lido.itens) {
       const item = st.itens.find((x) => x.ativo && x.nome === i.nome);
-      if (item) ed.itens.set(item.id, itemNovo(item, i.qtd, i.semQtd && i.qtd === qtdInicial(item.tipo)));
+      if (item) itens.set(item.id, itemNovo(banco.novoId(), item, i.qtd, i.semQtd && i.qtd === qtdInicial(item.tipo)));
       else foraDaLista.push(i.nome);
     }
     // Abre a quantidade do que ainda precisa dela.
-    ed.ativo = ([...ed.itens].find(([, i]) => i.qtd === null) ?? [...ed.itens][0])?.[0] ?? null;
+    const ativo = ([...itens].find(([, i]) => i.qtd === null) ?? [...itens][0])?.[0] ?? null;
+    abrirComanda(achada?.comandaId ?? null, { itens, ativo });
+    const { ed } = st;
     if (ed.nova) ed.cliente = lido.nome;
     ed.partes.nome.querySelector('input').value = ed.cliente;
     ed.ouvido = {
-      frase: frase.trim(), nome: lido.nome, duvida: lido.duvida, somou: Boolean(achada), vazio: !ed.itens.size,
+      frase: frase.trim(), nome: lido.nome, duvida: lido.duvida, somou: Boolean(achada), vazio: !itens.size,
       semQtd: lido.itens.filter((i) => i.semQtd && !foraDaLista.includes(i.nome)).map((i) => i.nome),
       sobra: [lido.sobra, ...foraDaLista].filter(Boolean).join(', '),
     };
-    desenharItens();
     desenharEdicao();
   }
 
@@ -584,12 +494,19 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     desenhar();
   };
   const aoVoltarNoAparelho = () => {
+    if (direta) {
+      aoVoltar(st.enviado?.comandaId);
+      return;
+    }
     if (st.ed || st.voz) {
       mostrarLista();
     } else if (aoVoltar && !history.state?.lancar) {
       aoVoltar();
     }
   };
+
+  // Veio do caixa para uma comanda do zero: a lista não aparece nem na ida nem na volta.
+  if (direta) comecarNova();
 
   const encerrar = [
     banco.observarItens((itens) => { st.itens = itens; desenhar(); }, aoFalhar),

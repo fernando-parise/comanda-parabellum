@@ -31,7 +31,7 @@ export function trocar(alvo, ...filhos) {
   finais.forEach((n, i) => { if (alvo.childNodes[i] !== n) alvo.insertBefore(n, alvo.childNodes[i] ?? null); });
 
   if (!focado || document.activeElement === focado) return;
-  const livres = [...alvo.querySelectorAll('button:not(:disabled),input,summary')];
+  const livres = [...alvo.querySelectorAll('button:not(:disabled),input')];
   const lugar = livres.find((n) => n === focado || nomeDe(n) === nomeDe(focado)) ?? [...alvo.querySelectorAll('.botoes button:not(:disabled)')].at(-1);
   lugar?.focus({ preventScroll: true });
 }
