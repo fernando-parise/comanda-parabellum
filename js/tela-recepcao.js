@@ -109,12 +109,16 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
       fecharAmpliada();
       st.trocada = true;
     }
+    if (!c) return;
+    const atual = st.abertas.find((a) => a.comandaId === c.comandaId);
+    // O nome pode chegar depois do toque, com a pergunta já aberta.
+    if (atual) c.cliente = atual.cliente;
     if (!st.confirmando || c.gravando) return;
-    if (st.abertas.find((a) => a.comandaId === c.comandaId)?.ocupada) {
+    if (atual?.ocupada) {
       st.confirmando = null;
       return;
     }
-    const atuais = new Map(st.abertas.find((a) => a.comandaId === c.comandaId)?.lancamentos.map((l) => [l.id, l.qtd]));
+    const atuais = new Map(atual?.lancamentos.map((l) => [l.id, l.qtd]));
     if (c.lancamentos.every((l) => atuais.get(l.id) === l.qtd)) return;
     st.recados.set(c.comandaId, MUDOU);
     st.confirmando = null;
