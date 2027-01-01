@@ -1,3 +1,4 @@
+import { criarBusca } from './busca.js';
 import { horaDe, inicioDoDia, ocupadaPor, somarItens, validarCliente } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { listaDeLancados, mudancaDe } from './lancados.js';
@@ -35,7 +36,8 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
   const avisos = el('div', { class: 'avisos' });
   const lista = el('div', { class: 'comandas' });
   const vazio = el('p', { class: 'vazio' });
-  raiz.replaceChildren(barra, el('div', { class: 'corpo' }, avisos, lista, vazio));
+  const busca = criarBusca(banco);
+  raiz.replaceChildren(...[barra, busca.no, el('div', { class: 'corpo' }, avisos, lista, vazio)].filter(Boolean));
   lista.addEventListener('click', (e) => Object.assign(toque, { x: e.clientX, y: e.clientY }), true);
 
   // ---------- Partes comuns ----------
@@ -508,6 +510,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
       banco.soltar?.(st.ampliada.comandaId);
     }
     encerrar.forEach((f) => f());
+    busca.encerrar();
     encerrarDia();
     clearInterval(relogio);
     window.removeEventListener('online', desenhar);

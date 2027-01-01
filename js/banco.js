@@ -42,6 +42,10 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
   let relogio = null;
   let encerrado = false;
   let travado = false;
+  let busca = { em: null, falhou: false };
+  let lidas = 0;
+  let terminadas = 0;
+  const vendoBusca = new Set();
 
   const agora = () => new Date().toISOString();
   // Envio que outra pessoa deixou neste aparelho sobe com o nome de quem lançou.
@@ -173,14 +177,22 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
     return emCurso.get(id);
   }
 
+  function contarBusca(mudanca) {
+    busca = { ...busca, ...mudanca };
+    vendoBusca.forEach((cb) => cb(busca));
+  }
+
   const retomar = () => Promise.all(saida.listar().filter((e) => e.estado === 'aguardando').map((e) => tentarUmaVez(e.id)));
 
   async function consultar() {
     clearTimeout(relogio);
+    const jaTerminadas = terminadas;
     const antes = falhas >= FALHAS_ATE_AVISAR;
     try {
       await arquivo.ler();
+      lidas += 1;
       falhas = 0;
+      contarBusca({ em: new Date(), falhou: false });
       if (!travado) aoMudarAcesso(null);
       if (!encerrado) {
         retomar();
@@ -188,9 +200,12 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
         if (edicoes.faltaGravar(arquivo.estado())) acertarEdicoes();
       }
     } catch (e) {
-      falhas += 1;
+      // Outra busca terminou durante esta: a mesma queda não conta duas vezes.
+      if (terminadas === jaTerminadas) falhas += 1;
+      if (falhas >= FALHAS_ATE_AVISAR) contarBusca({ falhou: true });
       if (e.code === 'sem-acesso' || e.code === 'falha') avisarErro(e);
     }
+    terminadas += 1;
     if (encerrado) return;
     if (antes !== (falhas >= FALHAS_ATE_AVISAR) || bloqueadas !== verBloqueadas()) avisarTelas();
     clearTimeout(relogio);
@@ -213,6 +228,18 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
   return {
     novoId: () => crypto.randomUUID(),
     consultar,
+
+    // Quem tocou em Atualizar sabe na hora se não deu, mesmo que seja a primeira falha.
+    async atualizar() {
+      const jaLidas = lidas;
+      await consultar();
+      if (lidas === jaLidas) contarBusca({ falhou: true });
+    },
+    observarBusca(cb) {
+      vendoBusca.add(cb);
+      cb(busca);
+      return () => vendoBusca.delete(cb);
+    },
 
     observarItens(cb) {
       cb(Object.entries(itens).map(([id, i]) => ({ id, ...i })).sort((a, b) => a.ordem - b.ordem));
@@ -322,6 +349,7 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
       acertarEdicoes();
       clearTimeout(relogio);
       telas.clear();
+      vendoBusca.clear();
       parar.forEach((f) => f());
     },
   };

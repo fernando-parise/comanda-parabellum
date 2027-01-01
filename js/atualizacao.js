@@ -9,7 +9,7 @@ export async function cuidarDaVersao(lugar) {
 
   const avisar = (novo) => lugar.replaceChildren(el('div', { class: 'versao', role: 'status' },
     el('span', {}, 'Há uma versão nova.'),
-    botao('Atualizar', () => { pediu = true; novo.postMessage('atualizar'); }, { class: 'acao' })));
+    botao('Instalar versão nova', () => { pediu = true; novo.postMessage('atualizar'); }, { class: 'acao' })));
 
   try {
     const registro = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });

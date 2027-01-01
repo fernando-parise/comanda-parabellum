@@ -1,4 +1,5 @@
 import { abertasComNome, abertasParecidas, acharAberta, horaDe, NOME_MAX, ocupadaPor, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
+import { criarBusca } from './busca.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { lerFrase } from './fala.js';
 import { listaDeLancados, mudancaDe } from './lancados.js';
@@ -31,6 +32,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     aviso: '', confirmando: null, paraApagar: new Set(), ed: null, voz: null, travado: false, prontoEm: 0, lista: null, enviado: null, semAcesso: false,
   };
   let encerrada = false;
+  const busca = criarBusca(banco);
   const ehRecepcao = usuario.papel === 'recepcao';
   // A comanda que este aparelho está segurando. Uma nova ainda não existe para os outros.
   let segurando = null;
@@ -108,7 +110,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     // As três partes ficam: só o conteúdo muda, para a rolagem não voltar ao topo.
     if (!st.lista) {
       st.lista = [el('div', { class: 'barra' }), el('div', { class: 'corpo' }), el('div', { class: 'pe principal' })];
-      raiz.replaceChildren(...st.lista);
+      raiz.replaceChildren(...[st.lista[0], busca.no, st.lista[1], st.lista[2]].filter(Boolean));
     }
     const [barra, corpo, pe] = st.lista;
     trocar(barra,
@@ -575,6 +577,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     st.voz?.mic.parar();
     st.voz = null;
     encerrar.forEach((f) => f());
+    busca.encerrar();
     clearInterval(relogio);
     window.removeEventListener('popstate', aoVoltarNoAparelho);
     window.removeEventListener('online', desenhar);

@@ -44,6 +44,7 @@ export function criarArquivo({
   let paradoAte = 0;
   let velha = { sha: null, vezes: 0 };
   let gravando = false;
+  let esquecidas = 0;
   const fila = [];
   const ouvintes = new Set();
 
@@ -95,6 +96,7 @@ export function criarArquivo({
   }
 
   async function ler() {
+    const antes = esquecidas;
     const r = await pedir('/contents/comandas.json', { etag: atual?.etag });
     if (r.status === 304) return;
     // Acima de 1 MB o GitHub manda só o sha, e o conteúdo vem por outra rota.
@@ -107,6 +109,8 @@ export function criarArquivo({
       velha = { sha: novo.sha, vezes: velha.sha === novo.sha ? velha.vezes + 1 : 1 };
       if (velha.vezes < LEITURAS_VELHAS) return;
     }
+    // Saiu antes de a chave ser recusada: não traz os nomes de volta.
+    if (antes !== esquecidas) throw erroDe('sem-conexao');
     adotar(novo);
   }
 
@@ -189,6 +193,7 @@ export function criarArquivo({
     conferirRepositorio,
     // Chave cancelada: os nomes saem da memória. Se o acesso voltar, a próxima leitura traz de novo.
     esquecer() {
+      esquecidas += 1;
       if (!atual) return;
       atual = null;
       ouvintes.forEach((cb) => cb(null));
