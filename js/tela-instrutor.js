@@ -1,7 +1,7 @@
 import { abertasComNome, abertasParecidas, acharAberta, horaDe, NOME_MAX, ocupadaPor, qtdInicial, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { botao, el, plural, quando, trocar } from './dom.js';
 import { lerFrase } from './fala.js';
-import { listaDeLancados } from './lancados.js';
+import { listaDeLancados, mudancaDe } from './lancados.js';
 import { criarMontagem, itemNovo, resumo } from './montagem.js';
 import { donoDoRascunho, itensDoRascunho } from './rascunho.js';
 import { criarVoz } from './voz.js';
@@ -86,7 +86,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   function avisoDeEnvio() {
     const e = st.enviado;
     if (!e) return null;
-    const naFila = st.fila.some((x) => x.id === e.id);
+    const naFila = e.ajustando || st.fila.some((x) => x.id === e.id);
     if (naFila && semSinal()) return null;
     return el('div', { class: naFila ? 'enviado indo' : 'enviado', role: 'status' },
       el('b', {}, naFila ? 'Enviando ao caixa' : 'Chegou no caixa'), el('span', {}, e.texto));
@@ -157,9 +157,22 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       aoMudar: () => { ed.erro = ''; desenharEdicao(); },
       itens,
       ativo,
+      jaTem: (itemId) => jaTem(ed, itemId),
+      podeBaixar: () => !semSinal(),
     });
     st.ed = ed;
     montarEdicao();
+  }
+
+  // O total que a comanda já tem e quanto dele é de outra pessoa. Sem "ajustar" no banco, só dá para somar.
+  function jaTem(ed, itemId) {
+    const aberta = st.abertas.find((a) => a.comandaId === ed.comandaId);
+    if (ed.nova || !banco.ajustar) return { total: 0, fixo: 0 };
+    if (!aberta) return st.carregou && !st.doCache ? { total: 0, fixo: 0 } : null;
+    const doItem = aberta.lancamentos.filter((l) => l.itemId === itemId);
+    const alheios = doItem.filter((l) => !podeApagar(l));
+    const somar = (lista) => lista.reduce((s, l) => s + l.qtd, 0);
+    return { total: somar(doItem), fixo: somar(alheios), dono: [...new Set(alheios.map((l) => l.autorNome))].join(' e ') };
   }
 
   function abrirComanda(comandaId, extras = {}) {
@@ -188,7 +201,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   function guardarRascunho() {
     const { ed } = st;
     if (ed.enviada) return;
-    rascunhos.acompanhar({ id: ed.envioId, comandaId: ed.comandaId, nova: ed.nova, cliente: ed.cliente, outra: ed.outra, itens: [...ed.montagem.itens] });
+    rascunhos.acompanhar({ id: ed.envioId, comandaId: ed.comandaId, nova: ed.nova, cliente: ed.cliente, outra: ed.outra, itens: ed.montagem.pendentes() });
   }
 
   function montarEdicao() {
@@ -219,8 +232,8 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
   function desenharEdicao() {
     const { ed } = st;
     const { partes } = ed;
-    guardarRascunho();
     segurar(aEditar());
+    if (ed.enviada) return;
     const aberta = st.abertas.find((a) => a.comandaId === ed.comandaId);
     const ocupada = !ed.nova && aberta?.ocupada;
     partes.titulo.textContent = ed.nova ? 'Nova comanda' : aberta?.cliente ?? ed.cliente;
@@ -242,6 +255,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
 
     partes.pergunta.textContent = ed.nova ? 'O que foi usado' : 'O que mais foi usado?';
     ed.montagem.desenhar();
+    guardarRascunho();
     trocar(partes.lancados, aberta && [
       el('h3', { class: 'secao' }, 'Já lançado'),
       el('p', { class: 'fraco' }, 'Lançou errado? Apague aqui.'),
@@ -249,7 +263,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       listaDeLancados(aberta.lancamentos, {
         aberto: ed.soma,
         aoAbrir: (itemId) => { ed.soma = itemId; confirmar(null); },
-        detalhe: (l) => `${l.autorNome} ${quando(horaDe(l))} · ${l.recebidoEm ? 'enviado' : 'aguardando envio'}`,
+        detalhe: (l) => `${l.autorNome} ${quando(horaDe(l))} · ${l.recebidoEm ? 'enviado' : 'aguardando envio'}${mudancaDe(l)}`,
         podeApagar,
         acoes: acoesDoLancamento,
       }),
@@ -352,7 +366,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       desenhar();
     });
     st.confirmando = null;
-    if (inteira && !ed.montagem.itens.size) sairDaEdicao();
+    if (inteira && !ed.montagem.pendentes().length) sairDaEdicao();
     else desenharEdicao();
   }
 
@@ -369,18 +383,30 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     // Solta antes de enviar, para a marca sair na mesma gravação dos itens.
     ed.enviada = true;
     segurar(null);
+    const { comandaId } = ed;
+    const ajustes = ed.montagem.ajustes(st.abertas.find((a) => a.comandaId === comandaId)?.lancamentos.filter(podeApagar) ?? []);
+    const enviado = { id: ed.envioId, comandaId, texto: `${cliente}: ${resumo(ed.montagem.emOrdem())}`, ajustando: ajustes.length > 0 };
     try {
-      banco.enviar({
+      const envio = {
         id: ed.envioId, comandaId: ed.comandaId, cliente: ed.nova ? cliente : null, rotulo: cliente, criadoEm: new Date().toISOString(),
         lancamentos: ed.montagem.lancamentos(),
-      });
+      };
+      if (ajustes.length) {
+        banco.ajustar(envio, ajustes)
+          .then(() => { enviado.ajustando = false; })
+          .catch((e) => {
+            if (st.enviado === enviado) st.enviado = null;
+            st.aviso = `${cliente}: a quantidade não foi baixada. ${e.message}`;
+          })
+          .finally(desenhar);
+      } else banco.enviar(envio);
     } catch (e) {
       Object.assign(ed, { enviada: false, erro: e.message });
       desenharEdicao();
       return;
     }
     rascunhos.apagar(ed.envioId);
-    st.enviado = { id: ed.envioId, comandaId: ed.comandaId, texto: `${cliente}: ${resumo(ed.montagem.emOrdem())}` };
+    st.enviado = enviado;
     // O segundo toque de um toque duplo cai onde estava o Enviar: os botões do pé esperam um instante.
     st.travado = true;
     setTimeout(() => { st.travado = false; desenhar(); }, 400);

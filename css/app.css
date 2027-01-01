@@ -79,6 +79,8 @@ textarea{min-height:92px;resize:vertical}
 .item b{font-size:18px;font-weight:600}
 .item input{text-align:center;padding:6px;font-weight:600;font-size:18px}
 .item>.botoes{grid-column:1/-1}
+.antes{grid-column:1/-1}
+.antes:empty{display:none}
 .mais{grid-column:1/-1;display:flex;gap:6px}
 .mais button{flex:1;padding:4px}
 .mais .texto{flex:0 1 72px;margin-left:auto}

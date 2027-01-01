@@ -40,4 +40,4 @@ export function criarRascunhos(storage, uid) {
 }
 
 export const donoDoRascunho = (r) => r.cliente.trim() || 'uma comanda sem nome';
-export const itensDoRascunho = (r) => r.itens.map(([, i]) => `${i.nome} ${validarQtd(i.qtd) ? i.qtd : 'sem quantidade'}`).join(' · ');
+export const itensDoRascunho = (r) => r.itens.map(([, i]) => `${i.nome} ${validarQtd(i.qtd) ? i.qtd : 'sem quantidade'}${i.base ? `, era ${i.base}` : ''}`).join(' · ');

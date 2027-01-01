@@ -44,6 +44,18 @@ export function somarItens(lancamentos, itens) {
   return [...somas.values()].sort((a, b) => (ordem(a) === ordem(b) ? 0 : ordem(a) - ordem(b)));
 }
 
+// Para baixar o total de um item, mexe primeiro no lançamento mais novo. Cada um segue com quem lançou e a hora.
+export function planejarReducao(lancamentos, quanto) {
+  const ajustes = [];
+  let falta = quanto;
+  for (const l of [...lancamentos].sort((a, b) => horaDe(b) - horaDe(a))) {
+    const tira = Math.min(falta, l.qtd);
+    if (tira > 0) ajustes.push({ id: l.id, de: l.qtd, para: l.qtd - tira });
+    falta -= tira;
+  }
+  return ajustes;
+}
+
 function agrupar(lista, chave) {
   const grupos = new Map();
   for (const x of lista) {

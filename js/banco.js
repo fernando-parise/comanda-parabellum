@@ -10,6 +10,7 @@ const GUARDAR_MS = 9 * 86400000;
 
 const erroCom = (code, mensagem) => Object.assign(new Error(mensagem), { code });
 const mudou = () => erroCom('mudou', 'A comanda mudou. Confira de novo.');
+const ocupada = (quem) => erroCom('ocupada', `${ocupadaPor(quem)}. Espere terminar.`);
 const recusado = () => erroCom('recusado', MOTIVO_RECUSA);
 
 const idValido = (id) => typeof id === 'string' && /^[A-Za-z0-9][\w-]{0,63}$/.test(id);
@@ -33,6 +34,8 @@ const paraTela = ([id, l]) => ({
 export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMudarAcesso = () => {}, edicoes = criarEdicoes({ aparelho: crypto.randomUUID(), usuario }) }) {
   const ehRecepcao = usuario.papel === 'recepcao';
   const emCurso = new Map();
+  // Quantidades baixadas que ainda estão sendo gravadas: a tela já mostra o total novo.
+  const ajustando = new Map();
   const telas = new Set();
   const parar = [];
   let falhas = FALHAS_ATE_AVISAR;
@@ -63,6 +66,11 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
         if (l.cancelado) cancelando.add(l.id);
         else if (!pegar(estado.lancamentos, l.id)) lista.push(paraTela([l.id, lancamento(envio, l, null)]));
       }
+    }
+    for (const { id, para } of [...ajustando.values()].flat()) {
+      const l = lista.find((x) => x.id === id);
+      if (l && para) l.qtd = para;
+      else cancelando.add(id);
     }
     return { nomes, lancamentos: lista.filter((l) => !cancelando.has(l.id)) };
   }
@@ -118,6 +126,16 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
       }
       if (l.cancelado && guardado.situacao === 'aberto' && guardado.autorUid === autorDe(envio).uid) cancelado(guardado);
     }
+  }
+
+  // Baixar a quantidade não apaga quem lançou: fica escrito quanto era, quem mudou e quando.
+  function aplicarAjuste(estado, { id, de, para }) {
+    const l = pegar(estado.lancamentos, id);
+    if (!l || l.situacao !== 'aberto' || l.qtd !== de || !(ehRecepcao || l.autorUid === usuario.uid)) throw mudou();
+    const preso = edicoes.bloqueio(estado, l.comandaId);
+    if (preso) throw ocupada(preso);
+    if (!para) cancelado(l);
+    else Object.assign(l, { qtd: para, ajustes: [...(Array.isArray(l.ajustes) ? l.ajustes : []), { de, para, uid: usuario.uid, nome: usuario.nome, em: agora() }] });
   }
 
   async function tentar(id) {
@@ -187,7 +205,7 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
       const alvos = ids.map((id) => pegar(estado.lancamentos, id));
       if (!alvos.length || !alvos.every((l) => l && serve(l))) throw mudou();
       const preso = alvos.map((l) => edicoes.bloqueio(estado, l.comandaId)).find(Boolean);
-      if (preso) throw erroCom('ocupada', `${ocupadaPor(preso)}. Espere terminar.`);
+      if (preso) throw ocupada(preso);
       alvos.forEach(mudanca);
     });
   }
@@ -229,6 +247,25 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
     enviar(envio) {
       if (!emCurso.has(envio.id)) saida.guardar({ autor: { uid: usuario.uid, nome: usuario.nome }, ...envio });
       return tentarUmaVez(envio.id);
+    },
+    // O que aumentou e o que baixou sobem na mesma gravação. Se baixar falhar, o que aumentou segue pela fila.
+    async ajustar(envio, ajustes) {
+      const comAutor = { autor: { uid: usuario.uid, nome: usuario.nome }, ...envio };
+      const temNovo = envio.lancamentos.length > 0;
+      ajustando.set(envio.id, ajustes);
+      if (temNovo) saida.guardar(comAutor);
+      avisarTelas();
+      try {
+        await Promise.all(emCurso.values());
+        await mudar((estado) => {
+          if (temNovo) aplicarEnvio(estado, comAutor);
+          ajustes.forEach((a) => aplicarAjuste(estado, a));
+        });
+      } finally {
+        ajustando.delete(envio.id);
+        avisarTelas();
+        if (temNovo) tentarUmaVez(envio.id);
+      }
     },
     retomar,
     async reenviar(id) {

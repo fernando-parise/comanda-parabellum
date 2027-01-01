@@ -13,6 +13,11 @@ const linha = (l, detalhe, acoes) => el('li', { class: 'lancado', 'data-id': l.i
   el('span', {}, `${l.itemNome} ${l.qtd} `, el('span', { class: 'fraco' }, detalhe)),
   acoes && el('span', { class: 'botoes' }, acoes));
 
+// Quantidade baixada depois: quanto era e quem mudou.
+export function mudancaDe({ ajustes }) {
+  return Array.isArray(ajustes) && ajustes.length ? ` · era ${ajustes[0].de}, mudado por ${ajustes.at(-1).nome}` : '';
+}
+
 // Apagar numa linha somada não apaga nada: mostra os lançamentos, para a pessoa escolher qual.
 export function listaDeLancados(lancamentos, { aberto, aoAbrir, detalhe, podeApagar = () => true, acoes }) {
   const umaLinha = (l) => linha(l, detalhe(l), podeApagar(l) && acoes(l));
