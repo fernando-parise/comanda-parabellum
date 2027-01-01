@@ -5,6 +5,8 @@ import { botao, el, plural, segurarToqueDuplo, trocar } from './dom.js';
 
 // Quanto cada botão soma.
 const ATALHOS = { municao: [5, 10, CAIXA], cartucho: [1, 5, 10] };
+// Quase sempre é um alvo só. Munição varia demais para sugerir.
+const SUGESTAO = { alvo: 1 };
 // Tempo para se arrepender de um Tirar.
 const DESFAZER_MS = 7000;
 
@@ -24,6 +26,7 @@ export const comEra = (item) => `${quantos(item)}${era(item)}`;
 export const itemNovo = (lancamentoId, item, qtd = null, base = 0) => ({ lancamentoId, nome: item.nome, tipo: item.tipo, qtd, base });
 
 // "itens" já estão na comanda. "escolhas" são quantidades abertas ou deixadas pela metade: só entram na comanda no Colocar.
+// "sugerida" é quantidade que ninguém confirmou: some quando a pessoa fecha ou vai para outro item.
 // jaTem(itemId) diz o total na comanda e quanto dele esta pessoa não pode baixar; null enquanto a comanda não carregou.
 export function criarMontagem({
   catalogo, novoId, titulo, marca = 'Falta enviar', aoMudar, itens = new Map(), escolhas = new Map(), ativo = null,
@@ -39,7 +42,8 @@ export function criarMontagem({
   const pendentes = () => [...itens].filter(([, i]) => mudou(i));
   // Quanto a comanda tem hoje na tela, contando o que já foi colocado.
   const antes = (id) => { const i = colocado(id); return i ? i.qtd : escolhas.get(id)?.base || null; };
-  const solta = (id) => escolhas.has(id) && escolhas.get(id).qtd !== antes(id);
+  const sugerida = (id) => Boolean(escolhas.get(id)?.sugerida);
+  const solta = (id) => escolhas.has(id) && !sugerida(id) && escolhas.get(id).qtd !== antes(id);
   const soltas = () => [...escolhas].filter(([id]) => solta(id));
   const emOrdem = () => catalogo().filter((i) => itens.has(i.id) && mudou(itens.get(i.id))).map((i) => itens.get(i.id));
   const minimo = (id, i) => Math.max(1, i.base ? jaTem(id)?.fixo ?? 0 : 1);
@@ -49,7 +53,8 @@ export function criarMontagem({
     if (colocado(id)) return { ...itens.get(id) };
     const item = catalogo().find((i) => i.id === id);
     const total = jaTem(id)?.total ?? 0;
-    return itemNovo(itens.get(id)?.lancamentoId ?? novoId(), item, total || null, total);
+    const nova = itemNovo(itens.get(id)?.lancamentoId ?? novoId(), item, total || null, total);
+    return !total && SUGESTAO[item.tipo] ? { ...nova, qtd: SUGESTAO[item.tipo], sugerida: true } : nova;
   }
   if (ativo) escolhas.set(ativo, escolhas.get(ativo) ?? escolhaDe(ativo));
 
@@ -68,7 +73,11 @@ export function criarMontagem({
       }
     }
     // Só olhava: acompanha o que a comanda tem agora.
-    for (const id of intocadas) if (escolhas.has(id)) escolhas.get(id).qtd = antes(id);
+    for (const id of intocadas) {
+      if (!escolhas.has(id) || (sugerida(id) && !antes(id))) continue;
+      escolhas.get(id).qtd = antes(id);
+      delete escolhas.get(id).sugerida;
+    }
     if (painel && escolhas.get(ativo) === painel.item && Number.isInteger(painel.item.qtd) && painel.campo.value.trim() !== String(painel.item.qtd)) {
       painel.campo.value = painel.item.qtd;
     }
@@ -173,12 +182,15 @@ export function criarMontagem({
       inputmode: 'numeric', autocomplete: 'off', enterkeyhint: 'done', maxlength: 4, placeholder: 'quantos?', 'aria-label': `Quantidade de ${item.nome}`,
       value: Number.isNaN(item.qtd) ? '' : item.qtd ?? '',
       aoDigitar: () => {
+        delete item.sugerida;
         const texto = campo.value.trim();
         if (texto) item.qtd = /^\d+$/.test(texto) ? Number(texto) : NaN;
         else item.qtd = null;
         aoMudar();
       },
     });
+    // Digitar troca a sugestão, em vez de virar 13.
+    campo.addEventListener('click', () => { if (item.sugerida) campo.select(); });
     campo.addEventListener('keydown', (e) => {
       if (e.key !== 'Enter' || !podeColocar(id)) return;
       // Sem isto o mesmo Enter cai na tecla, que acabou de receber o foco, e reabre a quantidade.
@@ -186,6 +198,7 @@ export function criarMontagem({
       colocar(id);
     });
     const somar = (n) => () => {
+      delete item.sugerida;
       // Sem número no campo, soma em cima do que a comanda já tem.
       const atual = Number.isInteger(item.qtd) ? item.qtd : item.base || 0;
       item.qtd = Math.min(maximo(item), Math.max(minimo(id, item), atual + n));
@@ -229,7 +242,7 @@ export function criarMontagem({
   // Tocar só abre e fecha a quantidade. Quem põe na comanda é o Colocar, para um toque errado não lançar nada.
   const tocar = (id) => (ativo === id ? fechar(id) : mudarItem(id));
 
-  const podeColocar = (id) => solta(id) && !impedimento(id, escolhas.get(id));
+  const podeColocar = (id) => (solta(id) || sugerida(id)) && !impedimento(id, escolhas.get(id));
 
   function colocar(id) {
     if (!podeColocar(id)) {
@@ -237,6 +250,7 @@ export function criarMontagem({
       return;
     }
     const item = escolhas.get(id);
+    delete item.sugerida;
     escolhas.delete(id);
     itens.delete(id);
     // Voltou ao que a comanda já tinha: não há o que gravar.
@@ -283,13 +297,13 @@ export function criarMontagem({
     emOrdem,
     pendentes,
     soltas,
-    temMudanca: () => pendentes().length > 0 || soltas().length > 0,
+    temMudanca: () => pendentes().length > 0 || soltas().length > 0 || sugerida(ativo),
     mudaExistente: () => pendentes().some(([, i]) => i.base),
 
     // O que impede de enviar, nas palavras do botão. Sem nada faltando, devolve null.
     falta() {
       const campoDe = (id) => () => { abrir(id); return painel.campo; };
-      const [deixada] = soltas();
+      const [deixada] = sugerida(ativo) ? [[ativo, escolhas.get(ativo)]] : soltas();
       if (deixada) {
         const [id, i] = deixada;
         const texto = impedimento(id, i);

@@ -382,7 +382,7 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       desenhar();
     });
     st.confirmando = null;
-    if (inteira && !ed.montagem.temMudanca()) sairDaEdicao();
+    if (inteira && !ed.montagem.pendentes().length && !ed.montagem.soltas().length) sairDaEdicao();
     else desenharEdicao();
   }
 
