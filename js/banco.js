@@ -218,7 +218,7 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
   function mudarTodos(ids, serve, mudanca) {
     return mudar((estado) => {
       const alvos = ids.map((id) => pegar(estado.lancamentos, id));
-      if (!alvos.length || !alvos.every((l) => l && serve(l))) throw mudou();
+      if (!alvos.length || !alvos.every((l, i) => l && serve(l, i))) throw mudou();
       const preso = alvos.map((l) => edicoes.bloqueio(estado, l.comandaId)).find(Boolean);
       if (preso) throw ocupada(preso);
       alvos.forEach(mudanca);
@@ -315,10 +315,11 @@ export function criarBanco({ arquivo, usuario, saida, itens, ritmo = 4000, aoMud
       await mudarTodos([id], (l) => l.situacao === 'aberto' && (ehRecepcao || l.autorUid === usuario.uid), cancelado);
     },
 
-    async cobrar(ids) {
+    // As quantidades são as que o caixa leu na pergunta: se uma mudou no caminho, ele confere de novo.
+    async cobrar(ids, qtds) {
       const cobrancaId = crypto.randomUUID();
       const cobradoEm = agora();
-      await mudarTodos(ids, (l) => ehRecepcao && l.situacao === 'aberto', (l) => {
+      await mudarTodos(ids, (l, i) => ehRecepcao && l.situacao === 'aberto' && (!qtds || l.qtd === qtds[i]), (l) => {
         Object.assign(l, { situacao: 'cobrado', cobrancaId, cobradoPor: usuario.uid, cobradoEm });
       });
       return cobrancaId;

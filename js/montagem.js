@@ -208,7 +208,7 @@ export function criarMontagem({
     const nota = el('p', { class: 'antes' });
     const menos = botao('−', somar(-1), { 'aria-label': `Menos ${item.nome}` });
     const confirmar = botao('', () => colocar(id));
-    const no = el('div', { class: `quantidade coluna-${[...botoes.keys()].indexOf(id) % 3 + 1}`, role: 'group', 'aria-label': item.nome },
+    const no = el('div', { class: 'quantidade', role: 'group', 'aria-label': item.nome },
       el('div', { class: 'contador' }, menos, campo, botao('+', somar(1), { 'aria-label': `Mais ${item.nome}` })),
       nota,
       ATALHOS[item.tipo] && el('div', { class: 'mais' },

@@ -1,16 +1,16 @@
 // Abre o app sem sinal. VERSAO e ARQUIVOS são preenchidos na montagem.
-const VERSAO = "86322a80e42c";
+const VERSAO = "9e39feb6db58";
 const ARQUIVOS = [
   "css/app.css",
-  "fontes/hanken-grotesk-400.woff2",
-  "fontes/hanken-grotesk-500.woff2",
-  "fontes/hanken-grotesk-600.woff2",
-  "fontes/newsreader-500.woff2",
+  "fontes/saira-semi-condensed-500.woff2",
+  "fontes/saira-semi-condensed-600.woff2",
+  "fontes/saira-semi-condensed-700.woff2",
+  "fontes/saira-semi-condensed.txt",
+  "fontes/stardos-stencil-700.woff2",
+  "fontes/stardos-stencil.txt",
   "icones/icone-192.png",
   "icones/icone-512.png",
   "icones/icone-mascara-512.png",
-  "icones/pista-lisa.svg",
-  "icones/pista.svg",
   "index.html",
   "js/acesso.js",
   "js/app.js",

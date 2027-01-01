@@ -76,40 +76,25 @@ function peca(id) {
   return Object.hasOwn(MEDIDAS, id) ? municao(MEDIDAS[id]) : null;
 }
 
-const VAO = 1.6;
-// Em pé, lado a lado e na mesma escala. Item novo no catálogo, ainda sem desenho, fica sem figura.
-function desenho(ids, escala, classe) {
-  const pecas = ids.map(peca).filter(Boolean);
-  if (!pecas.length) return null;
+// Item novo no catálogo, ainda sem desenho, fica sem figura.
+function desenho(id, escala, classe) {
+  const p = peca(id);
+  if (!p) return null;
   garantirMetais();
-  const largura = pecas.reduce((s, p) => s + p.largura + VAO, -VAO);
-  const altura = Math.max(...pecas.map((p) => p.altura));
-  const no = svg('svg', { viewBox: `0 0 ${largura} ${altura}`, width: largura * escala, height: altura * escala, class: `arte ${classe}`, 'aria-hidden': 'true' });
-  let x = 0;
-  for (const p of pecas) {
-    p.no.setAttribute('transform', `translate(${x} ${altura - p.altura})`);
-    no.append(p.no);
-    x += p.largura + VAO;
-  }
+  const no = svg('svg', { viewBox: `0 0 ${p.largura} ${p.altura}`, width: p.largura * escala, height: p.altura * escala, class: `arte ${classe}`, 'aria-hidden': 'true' });
+  no.append(p.no);
   return no;
 }
 
-export const noBotao = (id) => desenho([id], { alvo: 1.14, c12ga: 1.62 }[id] ?? 1.85, 'na-tecla');
+export const noBotao = (id) => desenho(id, { alvo: 1.14, c12ga: 1.62 }[id] ?? 1.85, 'na-tecla');
 
 export function caixinha(id) {
-  const no = desenho([id], { alvo: 0.74, c12ga: 0.72 }[id] ?? 0.86, '');
+  const no = desenho(id, { alvo: 0.74, c12ga: 0.72 }[id] ?? 0.86, '');
   if (!no) return null;
   const caixa = document.createElement('span');
   caixa.className = 'caixinha';
   caixa.append(no);
   return caixa;
-}
-
-// Os três calibres mais usados da comanda. Um só aparece repetido, e alvo sozinho é o alvo.
-export function daComanda(totais, escala, classe) {
-  const ids = totais.filter((i) => i.itemId !== 'alvo').sort((a, b) => b.qtd - a.qtd).slice(0, 3).map((i) => i.itemId);
-  if (!ids.length) return totais.length ? desenho(['alvo'], escala, classe) : null;
-  return desenho(ids.length === 1 ? [ids[0], ids[0], ids[0]] : ids, escala, classe);
 }
 
 const TRACOS = {

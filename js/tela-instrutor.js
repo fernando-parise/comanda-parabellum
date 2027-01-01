@@ -1,4 +1,4 @@
-import { daComanda, icone } from './arte.js';
+import { icone } from './arte.js';
 import { abertasComNome, abertasParecidas, acharAberta, horaDe, NOME_MAX, somarItens, validarCliente, validarQtd } from './dominio.js';
 import { criarBusca } from './busca.js';
 import { ABRINDO_MS, criarCadeados, linhaPresa, notaPresa } from './cadeado.js';
@@ -143,8 +143,6 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
       st.abertas.length > 0 && el('p', { class: 'fraco' }, 'Toque no nome para somar ou apagar.'),
       st.abertas.map((a) => [a, somarItens(a.lancamentos, st.itens), cadeados.de(a)]).map(([a, totais, preso]) => botao([
         el('b', {}, a.cliente), consumoDe(totais),
-        // Com muitos itens, o texto ocupa o lugar da figura.
-        totais.length < 4 && daComanda(totais, 1.75, 'na-linha'),
         preso && linhaPresa('span', 'fraco', preso),
         a.repetida && el('span', { class: 'fraco' }, 'Há outra comanda com este nome.'),
       ], () => abrirComanda(a.comandaId), { class: st.enviado?.comandaId === a.comandaId ? 'linha recente' : 'linha', 'data-id': a.comandaId })),
