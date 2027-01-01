@@ -1,8 +1,10 @@
+import { caixinha, daComanda, icone } from './arte.js';
 import { criarBusca } from './busca.js';
 import { horaDe, inicioDoDia, ocupadaPor, somarItens, validarCliente } from './dominio.js';
 import { botao, el, ESPERA_MS, plural, quando, segurarToqueDuplo, trocar, vigiarToques } from './dom.js';
 import { listaDeLancados, mudancaDe } from './lancados.js';
 import { comEra, criarMontagem, resumo } from './montagem.js';
+import { quantosNoRascunho } from './rascunho.js';
 import { avisoDeSaida } from './tela-instrutor.js';
 
 const DESTAQUE_MS = 60000;
@@ -63,8 +65,8 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
   const largarPergunta = () => { if (!st.confirmando?.gravando) st.confirmando = null; };
   const cobradasHoje = () => st.cobradas.filter((c) => c.cobradoEm >= st.dia);
 
-  const totais = (lancamentos) => el('div', { class: 'totais' },
-    somarItens(lancamentos, st.itens).map((i) => el('span', { class: 'total' }, `${i.nome} `, el('b', {}, String(i.qtd)))));
+  const totais = (lancamentos, comCaixinha) => el('div', { class: 'totais' },
+    somarItens(lancamentos, st.itens).map((i) => el('span', { class: 'total' }, comCaixinha && caixinha(i.itemId), `${i.nome} `, el('b', {}, String(i.qtd)))));
 
   // Um cartão por comanda, mantido entre atualizações, para não perder foco nem o toque em andamento.
   const cartoes = new Map();
@@ -148,7 +150,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
       return;
     }
     // Cobrar com item escolhido e não incluído deixaria esse item de fora da conta.
-    if (acao === 'cobrar' && st.ampliada.montagem.pendentes().length) {
+    if (acao === 'cobrar' && st.ampliada.montagem.temMudanca()) {
       agir(() => { st.ampliada.erro = 'Antes de cobrar, salve ou desfaça o que você mudou nos itens.'; });
       return;
     }
@@ -229,6 +231,8 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     ];
   }
 
+  const figura = (lancamentos) => daComanda(somarItens(lancamentos, st.itens), 2.5, 'no-cartao');
+
   // O cartão mostra o bastante para achar a comanda; tocar em qualquer parte dele abre a comanda maior.
   function montarAberta(cartao, a) {
     const novo = temNovo(a);
@@ -238,14 +242,16 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     const escolhida = st.ampliada?.comandaId === a.comandaId;
     cartao.classList.toggle('aberta', escolhida);
     cartao.setAttribute('aria-current', String(escolhida));
+    cartao.classList.toggle('nova', novo);
     cartao.classList.toggle('recente', a.comandaId === destaque && agora().getTime() - inicio < DESTAQUE_MS);
     trocar(cartao,
       el('h3', {}, botao(a.cliente, () => ampliar(a.comandaId), { class: 'abrir', 'aria-label': `Abrir comanda de ${a.cliente}` })),
       el('p', { class: 'fraco' }, novo && [el('span', { class: 'selo' }, 'Item novo'), ' '], `último item ${quando(a.ultimoEm, agora())}`),
       a.ocupada && el('p', { class: 'nota alerta' }, `${ocupadaPor(a.ocupada)}.`),
       recadosDaComanda(a),
-      rascunho && el('p', { class: 'nota alerta' }, `${plural(rascunho.itens.length, 'item mudado não foi salvo', 'itens mudados não foram salvos')}.`),
+      rascunho && el('p', { class: 'nota alerta' }, `${plural(quantosNoRascunho(rascunho), 'item mudado não foi salvo', 'itens mudados não foram salvos')}.`),
       totais(a.lancamentos),
+      figura(a.lancamentos),
       botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: 'cobrar', disabled: semConexao() || Boolean(a.ocupada) }));
   }
 
@@ -272,14 +278,15 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     };
     partes.pe = el('div', { class: 'pe' }, partes.erro, partes.acao);
     const dialogo = el('dialog', { class: 'comanda ampliada', closedby: 'closerequest' },
-      el('div', { class: 'cabeca' }, partes.nome, partes.hora, botao('Fechar', () => agir(fecharAmpliada), { class: 'texto' })),
+      el('div', { class: 'cabeca' }, partes.nome, partes.hora, botao([icone('fecha'), 'Fechar'], () => agir(fecharAmpliada), { class: 'texto' })),
       el('div', { class: 'miolo' }, partes.conta, partes.lancados, partes.incluir, partes.resto),
       partes.pe);
     st.ampliada = { comandaId, cliente: a.cliente, dialogo, partes, erro: '', incluido: '', apagando: false, soma: null, usadaEm: agora().getTime() };
     montarInclusao();
 
     const { ampliada } = st;
-    for (const tipo of ['pointerdown', 'keydown', 'input', 'wheel', 'scroll']) {
+    // Rolagem não conta: o navegador também rola sozinho quando um aviso aparece.
+    for (const tipo of ['pointerdown', 'keydown', 'input', 'wheel']) {
       dialogo.addEventListener(tipo, () => { ampliada.usadaEm = agora().getTime(); }, { capture: true, passive: true });
     }
     dialogo.addEventListener('close', () => {
@@ -325,6 +332,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     const { ampliada } = st;
     const rascunho = rascunhoDe(ampliada.comandaId);
     const itens = new Map(rascunho?.itens);
+    const escolhas = new Map(rascunho?.escolhas);
     ampliada.envioId = rascunho?.id ?? banco.novoId();
     ampliada.montagem = criarMontagem({
       catalogo: () => st.itens,
@@ -340,11 +348,12 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
       },
       podeBaixar: () => !semConexao(),
       aoMudar: () => {
-        rascunhos.acompanhar({ id: ampliada.envioId, comandaId: ampliada.comandaId, nova: false, cliente: ampliada.cliente, outra: false, itens: ampliada.montagem.pendentes() });
+        rascunhos.acompanhar({ id: ampliada.envioId, comandaId: ampliada.comandaId, nova: false, cliente: ampliada.cliente, outra: false, itens: ampliada.montagem.pendentes(), escolhas: ampliada.montagem.soltas() });
         Object.assign(ampliada, { erro: '', incluido: '' });
         desenhar();
       },
       itens,
+      escolhas,
     });
     const { incluir: secao, incluido } = ampliada.partes;
     secao.replaceChildren(el('h3', {}, 'Incluir ou mudar itens'), ampliada.montagem.teclas, incluido, ampliada.montagem.lista);
@@ -411,7 +420,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
         a.ocupada && el('div', { class: 'nota alerta', role: 'status' },
           el('p', {}, `${ocupadaPor(a.ocupada)}.`), el('p', {}, 'Dá para cobrar assim que ela for liberada.')),
         !c && recadosDaComanda(a),
-        c && totais(c.lancamentos));
+        c && totais(c.lancamentos, true));
     }
     trocar(partes.lancados,
       el('h3', {}, 'Já lançado'), listaDeLancados(a.lancamentos, {
@@ -434,7 +443,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
 
   // Um botão só: o que foi mudado se salva primeiro, e então ele vira o Cobrar.
   function proximoPasso(a, montagem) {
-    if (!montagem.pendentes().length || a.ocupada) {
+    if (!montagem.temMudanca() || a.ocupada) {
       return botao('Cobrar', () => confirmarComanda(a.comandaId, 'cobrar'), { class: 'grande acao', disabled: semConexao() || Boolean(a.ocupada) });
     }
     const falta = montagem.falta();
@@ -461,12 +470,13 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     trocar(cartao,
       el('div', { class: 'topo' }, el('h3', {}, c.cliente), el('span', { class: 'fraco' }, `Cobrada às ${quando(c.cobradoEm, agora())}`)),
       totais(c.lancamentos),
+      figura(c.lancamentos),
       botoesDeDesfazer(c.cobrancaId));
   }
 
   const botoesDeDesfazer = (id) => el('div', { class: 'botoes', 'data-id': id }, st.desfazendo === id
     ? [botao('Não', () => agir(() => { st.desfazendo = null; })), botao('Desfazer mesmo', () => desfazer(id), { disabled: cedo() || semConexao() })]
-    : botao('Desfazer', () => pedirConfirmacao(() => { st.desfazendo = id; }), { disabled: semConexao() }));
+    : botao([icone('desfaz'), 'Desfazer'], () => pedirConfirmacao(() => { st.desfazendo = id; }), { disabled: semConexao() }));
 
   function avisoDeCobrado() {
     const c = st.cobrado;
@@ -476,7 +486,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     else if (c.visto) st.cobrado = null;
     if (agora() - c.em > AVISO_MS && st.desfazendo !== c.cobrancaId) st.cobrado = null;
     return st.cobrado && el('div', { class: 'enviado', role: 'status' },
-      el('b', {}, `Cobrança de ${c.cliente} feita às ${quando(c.em, agora())}`), botoesDeDesfazer(c.cobrancaId));
+      el('b', {}, icone('certo'), `Cobrança de ${c.cliente} feita às ${quando(c.em, agora())}`), botoesDeDesfazer(c.cobrancaId));
   }
 
   // ---------- Tela ----------
@@ -501,7 +511,7 @@ export function montarRecepcao(raiz, { banco, saida, rascunhos, usuario, agora =
     trocar(barra,
       el('h2', {}, 'Caixa'),
       aba('abertas', `Para cobrar ${st.abertas.length}`), aba('cobradas', `Cobradas hoje ${hoje.length}`),
-      botao('Lançar comanda', aoLancar),
+      botao([icone('mais'), 'Lançar comanda'], aoLancar, { class: 'lancar' }),
       botao('Sair', () => (st.fila.length || rascunhos.listar().length ? agir(() => { st.saindo = true; }) : aoSair()), { class: 'texto' }));
 
     const recusados = st.fila.filter((e) => e.estado === 'recusado').length;

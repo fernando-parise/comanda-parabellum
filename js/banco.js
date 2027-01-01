@@ -17,7 +17,7 @@ const idValido = (id) => typeof id === 'string' && /^[A-Za-z0-9][\w-]{0,63}$/.te
 const pegar = (mapa, id) => (Object.hasOwn(mapa, id) ? mapa[id] : null);
 const data = (x) => (x ? new Date(x) : null);
 
-const legivel = (l) => idValido(l?.comandaId) && validarQtd(l.qtd) && typeof l.itemNome === 'string' && !Number.isNaN(Date.parse(l.criadoEm));
+const legivel = (l) => idValido(l?.comandaId) && validarQtd(l.qtd) && typeof l.itemId === 'string' && typeof l.itemNome === 'string' && !Number.isNaN(Date.parse(l.criadoEm));
 function podar(estado) {
   const limite = Date.now() - GUARDAR_MS;
   const emUso = new Set();

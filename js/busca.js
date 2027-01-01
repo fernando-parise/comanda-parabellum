@@ -1,4 +1,5 @@
 // Mostra que o app está vivo: a hora da última busca e o Atualizar. Serve ao celular e ao caixa.
+import { icone } from './arte.js';
 import { botao, el, hora } from './dom.js';
 
 // Resposta rápida demais pareceria que o toque não fez nada.
@@ -9,17 +10,18 @@ const comSegundos = (d) => `${hora(d)}:${String(d.getSeconds()).padStart(2, '0')
 export function criarBusca(banco) {
   if (!banco.observarBusca) return { no: null, encerrar() {} };
   const texto = el('span', { class: 'fraco' });
-  const acao = botao('Atualizar', pedir);
+  const rotulo = el('span', {}, 'Atualizar');
+  const acao = botao([icone('gira'), rotulo], pedir);
   const no = el('div', { class: 'busca' }, texto, acao);
   let pedindo = false;
 
   async function pedir() {
     if (pedindo) return;
     pedindo = true;
-    acao.textContent = 'Atualizando';
+    rotulo.textContent = 'Atualizando';
     await Promise.all([banco.atualizar(), new Promise((r) => { setTimeout(r, MINIMO_MS); })]);
     pedindo = false;
-    acao.textContent = 'Atualizar';
+    rotulo.textContent = 'Atualizar';
   }
 
   const encerrar = banco.observarBusca(({ em, falhou }) => {

@@ -104,7 +104,7 @@ function lerItens(frase, inicio) {
   const juntar = (nome, qtd, fim, custo, conferir = false) => {
     if (!semPausa(fim)) return;
     const vale = qtd !== null && validarQtd(qtd);
-    lidos.push({ nome, qtd: vale ? qtd : inicial(nome), semQtd: !vale || conferir, fim, custo: vale ? custo : custo + CUSTO.semQtd });
+    lidos.push({ nome, qtd: vale ? qtd : inicial(nome), semQtd: !vale || conferir, falado: vale, fim, custo: vale ? custo : custo + CUSTO.semQtd });
   };
   const comUnidade = (c, fim) => (c.soNumero && UNIDADE_DE_TIRO.has(palavras[fim]) ? CUSTO.calibreComUnidade : 0);
 
@@ -224,6 +224,8 @@ export function lerFrase(texto) {
   return {
     nome: arrumarNome(melhor.nome.map((i) => originais[i])),
     itens: [...itens.values()],
+    // Itens em que faltou falar o número de ao menos uma parte.
+    semNumero: [...new Set(melhor.itens.filter((i) => !i.falado).map((i) => i.nome))],
     sobra: melhor.sobra.map((i) => originais[i]).join(' '),
     duvida,
   };
