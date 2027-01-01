@@ -488,9 +488,12 @@ export function montarInstrutor(raiz, { banco, saida, rascunhos, usuario, aoSair
     if (voz.ouvindo) [nome, rotulo] = ['Pausar', 'Pausar'];
     // Ouvindo, o texto é da voz: corrigir ou aprovar no meio perderia o que ainda está chegando.
     campo.readOnly = voz.ouvindo;
-    aprovar.disabled = voz.ouvindo;
-    aprovar.className = temTexto && !voz.ouvindo ? 'grande acao' : 'grande espera';
+    // Sem a lista de calibres, a frase certa viraria "Não entendi".
+    const semCalibres = temTexto && !st.itens.length;
+    aprovar.disabled = voz.ouvindo || semCalibres;
+    aprovar.className = temTexto && !aprovar.disabled ? 'grande acao' : 'grande espera';
     aprovar.textContent = temTexto ? 'Aprovar texto' : `${podeFalar ? 'Fale' : 'Digite a frase'} primeiro`;
+    if (semCalibres) aprovar.textContent = 'Carregando calibres';
     if (voz.ouvindo) aprovar.textContent = 'Pause para aprovar';
     trocar(limpar, temTexto && !voz.ouvindo && el('div', { class: 'botoes' }, botao('Limpar', () => {
       campo.value = '';
