@@ -1,4 +1,4 @@
-/* Caixa de munição: tábua pintada de oliva, letra de estêncil e a comanda como ficha de papel. */
+/* Caixa de munição: mapa de campo no fundo, letra de estêncil e a comanda como ficha de papel. */
 @font-face{font-family:"Stardos Stencil";font-weight:700;font-display:swap;src:url(../fontes/stardos-stencil-700.woff2) format("woff2")}
 @font-face{font-family:"Saira Semi Condensed";font-weight:500;font-display:swap;src:url(../fontes/saira-semi-condensed-500.woff2) format("woff2")}
 @font-face{font-family:"Saira Semi Condensed";font-weight:600;font-display:swap;src:url(../fontes/saira-semi-condensed-600.woff2) format("woff2")}
@@ -38,7 +38,7 @@ b{font-weight:700}
 .arte circle[fill="#16191a"]{fill:var(--atras)}
 .caixinha{flex:none;width:34px;height:42px;display:grid;place-items:center}
 
-#app{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;isolation:isolate;background:repeating-linear-gradient(0deg,rgba(0,0,0,.34) 0 2px,transparent 2px 84px) 0 100%}
+#app{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;isolation:isolate;background:url(../icones/mapa.svg) 50% 0}
 /* As telas de quem lança ficam estreitas também no monitor do caixa. */
 #app>:is(.barra,.busca,.corpo,.pe){width:100%;padding-inline:max(12px,calc(50% - 300px))}
 .barra{display:flex;align-items:center;gap:10px;padding-block:8px;min-height:62px;background:var(--oliva)}
@@ -361,6 +361,13 @@ button:active:not(:disabled,.abrir),.comanda:has(.abrir:active){filter:brightnes
   .escolhida .qtd{font-size:15px}
   .contador{grid-template-columns:64px minmax(0,1fr) 64px}
   .decide :is(.acao,.espera){font-size:17px}
+}
+/* O alvo é o desenho mais largo: no celular ele diminui para não encostar no nome. */
+@media(max-width:411px){
+  .corpo>.teclas>[aria-label=Alvo]>.na-tecla{transform:scale(.56)}
+}
+@media(max-width:350px){
+  .teclas>button>span{font-size:26px}
 }
 /* Teclado do celular aberto: a barra e o botão cedem lugar ao que está sendo digitado. */
 @media(max-width:339px){
